@@ -1,42 +1,266 @@
-<!doctype html><meta charset="utf-8">
-<button id="c">Conectar</button><pre id="o"></pre>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meu BMS 13S</title>
+<style>
+:root{--bg:#0f1216;--card:#181d23;--line:#262d36;--txt:#e6e9ee;--mut:#8a94a3;--ok:#3ecf8e;--warn:#f5b041;--bad:#ef5350;--acc:#4da3ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:17px;margin:0}
+header small{color:var(--mut)}
+.grow{flex:1;min-width:140px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mut);transition:.3s}
+.dot.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.dot.demo{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+button,select{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font:inherit;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin:0 0 12px;font-weight:600}
+.top{display:grid;grid-template-columns:auto 1fr;gap:22px;align-items:center}
+.ring{width:130px;height:130px;position:relative}
+.ring svg{transform:rotate(-90deg)}
+.ring circle{transition:stroke-dashoffset .6s,stroke .3s}
+.ring .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.ring b{font-size:32px}
+.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.kpi{background:var(--bg);border-radius:12px;padding:10px 12px}
+.kpi span{color:var(--mut);font-size:12px;display:block}
+.kpi b{font-size:20px;font-variant-numeric:tabular-nums}
+.cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:8px}
+.cell{background:var(--bg);border-radius:10px;padding:8px 6px 6px;text-align:center;position:relative;border:1px solid transparent}
+.cell .n{font-size:11px;color:var(--mut)}
+.cell .bar{height:48px;background:#0b0e11;border-radius:6px;margin:6px 0;position:relative;overflow:hidden}
+.cell .fill{position:absolute;bottom:0;left:0;right:0;border-radius:6px;transition:height .4s,background .3s}
+.cell b{font-size:13px;font-variant-numeric:tabular-nums}
+.cell.max{border-color:var(--warn)}
+.cell.min{border-color:var(--acc)}
+.cell .bal{position:absolute;top:4px;right:6px;font-size:11px;color:var(--warn);display:none}
+.cell.balancing .bal{display:block}
+.stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;color:var(--mut);font-size:13px}
+.stats b{color:var(--txt);font-variant-numeric:tabular-nums}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.pill{padding:6px 12px;border-radius:999px;background:var(--bg);font-size:13px}
+.pill.on{color:var(--ok)}
+.pill.off{color:var(--bad)}
+.alerts .pill{color:var(--bad);background:rgba(239,83,80,.12)}
+.ok-msg{color:var(--ok);font-size:14px}
+footer{color:var(--mut);font-size:12px;text-align:center;padding:6px 0 18px}
+@media(max-width:520px){.top{grid-template-columns:1fr;justify-items:center}.kpis{width:100%}}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <div class="grow"><h1 id="title">Meu BMS · 13S</h1><small id="st">Desconectado</small></div>
+  <select id="chem"><option value="liion">Li-ion</option><option value="lfp">LiFePO4</option></select>
+  <button id="demo">Demo</button>
+  <button class="pri" id="conn">Conectar</button>
+</header>
+
+<main>
+  <section class="card top">
+    <div class="ring">
+      <svg width="130" height="130">
+        <circle cx="65" cy="65" r="56" stroke="#262d36" stroke-width="12" fill="none"/>
+        <circle id="arc" cx="65" cy="65" r="56" stroke-width="12" fill="none" stroke-linecap="round"
+          stroke-dasharray="351.86" stroke-dashoffset="351.86" style="stroke:var(--ok)"/>
+      </svg>
+      <div class="v"><div><b id="soc">--</b><div style="color:var(--mut);font-size:12px">SOC %</div></div></div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><span>Tensão</span><b id="volt">--</b></div>
+      <div class="kpi"><span>Corrente</span><b id="curr">--</b></div>
+      <div class="kpi"><span>Potência</span><b id="pow">--</b></div>
+      <div class="kpi"><span>Capacidade</span><b id="cap">--</b></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Células</h2>
+    <div class="cells" id="cells"></div>
+    <div class="stats">
+      <span>Máx <b id="cmax">--</b></span>
+      <span>Mín <b id="cmin">--</b></span>
+      <span>Média <b id="cavg">--</b></span>
+      <span>Delta <b id="cdelta">--</b></span>
+      <span>Ciclos <b id="cyc">--</b></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Temperaturas e MOSFETs</h2>
+    <div class="row" id="misc"><span class="pill">--</span></div>
+  </section>
+
+  <section class="card alerts">
+    <h2>Proteções</h2>
+    <div class="row" id="alerts"><span class="ok-msg">--</span></div>
+  </section>
+</main>
+<footer>Somente leitura · nenhum parâmetro é gravado no BMS</footer>
+
 <script>
 const SVC=0xff00, RX=0xff01, TX=0xff02;
-let tx, buf=[];
-const frame=(reg)=>{const s=0x10000-(reg+0);return new Uint8Array([0xDD,0xA5,reg,0,(s>>8)&255,s&255,0x77]);};
-const u16=(d,i)=>(d[i]<<8)|d[i+1], s16=(d,i)=>{const v=u16(d,i);return v>32767?v-65536:v;};
+const CHEM={
+  liion:{min:3.0, max:4.2,  lo:3.3, hi:4.15},
+  lfp:  {min:2.5, max:3.65, lo:2.9, hi:3.55}
+};
+const PROT=['Sobretensão de célula','Subtensão de célula','Sobretensão do pack','Subtensão do pack',
+  'Temp. alta na carga','Temp. baixa na carga','Temp. alta na descarga','Temp. baixa na descarga',
+  'Sobrecorrente na carga','Sobrecorrente na descarga','Curto-circuito','Erro no chip AFE','Bloqueio por software'];
 
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const u16=(d,i)=>(d[i]<<8)|d[i+1];
+const s16=(d,i)=>{const v=u16(d,i);return v>32767?v-65536:v};
+const frame=reg=>{const s=0x10000-reg;return new Uint8Array([0xDD,0xA5,reg,0x00,(s>>8)&255,s&255,0x77])};
+
+let dev=null, tx=null, timer=null, demoTimer=null, busy=false, buf=[], info=null, cells=[];
+
+// ---------- Recepção e parser ----------
 function onData(e){
   buf.push(...new Uint8Array(e.target.value.buffer));
   while(buf.length>=7){
-    const s=buf.indexOf(0xDD); if(s<0){buf=[];return;} if(s>0)buf=buf.slice(s);
-    const len=buf[3], total=len+7; if(buf.length<total) return;
+    const s=buf.indexOf(0xDD);
+    if(s<0){buf=[];return}
+    if(s>0) buf=buf.slice(s);
+    const total=buf[3]+7;
+    if(buf.length<total) return;
     const f=buf.slice(0,total); buf=buf.slice(total);
-    if(f[total-1]!==0x77||f[2]!==0) continue;
-    parse(f[1], f.slice(4,4+len));
+    if(f[total-1]!==0x77 || f[2]!==0x00) continue;
+    parse(f[1], f.slice(4,4+f[3]));
   }
 }
-let info={}, cells=[];
+
 function parse(reg,d){
   if(reg===0x03){
     const ntc=d[22], temps=[];
-    for(let i=0;i<ntc;i++) temps.push(((u16(d,23+i*2)-2731)/10).toFixed(1));
-    info={tensao:u16(d,0)/100, corrente:s16(d,2)/100, restante_Ah:u16(d,4)/100,
-      nominal_Ah:u16(d,6)/100, ciclos:u16(d,8), protecao:'0x'+u16(d,16).toString(16),
-      soc:d[19], fets:{carga:!!(d[20]&1), descarga:!!(d[20]&2)}, celulas:d[21], temps};
+    for(let k=0;k<ntc;k++) temps.push((u16(d,23+k*2)-2731)/10);
+    info={
+      v:u16(d,0)/100, i:s16(d,2)/100, rem:u16(d,4)/100, nom:u16(d,6)/100, cyc:u16(d,8),
+      bal:(u16(d,12)|(u16(d,14)<<16))>>>0, prot:u16(d,16), soc:d[19], fet:d[20], n:d[21], temps
+    };
   } else if(reg===0x04){
-    cells=[]; for(let i=0;i<d.length;i+=2) cells.push(u16(d,i)/1000);
+    cells=[];
+    for(let k=0;k+1<d.length;k+=2) cells.push(u16(d,k)/1000);
   }
-  const dv=cells.length?(Math.max(...cells)-Math.min(...cells))*1000:0;
-  document.getElementById('o').textContent=JSON.stringify(info,null,2)+
-    '\nCélulas (V): '+cells.join(' | ')+'\nDelta: '+dv.toFixed(0)+' mV';
+  render();
 }
-document.getElementById('c').onclick=async()=>{
-  const dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]});
-  const svc=await (await dev.gatt.connect()).getPrimaryService(SVC);
-  const rx=await svc.getCharacteristic(RX); tx=await svc.getCharacteristic(TX);
-  await rx.startNotifications(); rx.addEventListener('characteristicvaluechanged',onData);
-  setInterval(async()=>{await tx.writeValueWithoutResponse(frame(0x03));
-    setTimeout(()=>tx.writeValueWithoutResponse(frame(0x04)),300);},2000);
+
+// ---------- Interface ----------
+function render(){
+  const c=CHEM[$('chem').value];
+  if(info){
+    $('title').textContent=`Meu BMS · ${info.n||13}S`;
+    $('soc').textContent=info.soc;
+    const arc=$('arc');
+    arc.style.strokeDashoffset=351.86*(1-info.soc/100);
+    arc.style.stroke=info.soc<20?'var(--bad)':info.soc<40?'var(--warn)':'var(--ok)';
+    $('volt').textContent=info.v.toFixed(2)+' V';
+    const dir=info.i>0.05?' ↑':info.i<-0.05?' ↓':'';
+    $('curr').textContent=info.i.toFixed(2)+' A'+dir;
+    $('pow').textContent=Math.round(info.v*info.i)+' W';
+    $('cap').textContent=info.rem.toFixed(1)+' / '+info.nom.toFixed(1)+' Ah';
+    $('cyc').textContent=info.cyc;
+    $('misc').innerHTML=
+      info.temps.map((t,k)=>`<span class="pill">🌡 T${k+1} ${t.toFixed(1)} °C</span>`).join('')+
+      `<span class="pill ${info.fet&1?'on':'off'}">Carga ${info.fet&1?'ON':'OFF'}</span>`+
+      `<span class="pill ${info.fet&2?'on':'off'}">Descarga ${info.fet&2?'ON':'OFF'}</span>`;
+    const act=PROT.filter((_,b)=>(info.prot>>b)&1);
+    $('alerts').innerHTML=act.length
+      ? act.map(a=>`<span class="pill">⚠ ${a}</span>`).join('')
+      : '<span class="ok-msg">✓ Nenhuma proteção ativa</span>';
+  }
+  if(cells.length){
+    const box=$('cells');
+    if(box.children.length!==cells.length){
+      box.innerHTML=cells.map((_,k)=>
+        `<div class="cell"><span class="bal">⇄</span><div class="n">C${k+1}</div>
+         <div class="bar"><div class="fill"></div></div><b>--</b></div>`).join('');
+    }
+    const mx=Math.max(...cells), mn=Math.min(...cells);
+    const avg=cells.reduce((a,b)=>a+b,0)/cells.length;
+    cells.forEach((v,k)=>{
+      const el=box.children[k];
+      const p=Math.max(0,Math.min(1,(v-c.min)/(c.max-c.min)));
+      const col=v<c.lo?'var(--bad)':v>c.hi?'var(--warn)':'var(--ok)';
+      el.querySelector('.fill').style.cssText=`height:${(p*100).toFixed(1)}%;background:${col}`;
+      el.querySelector('b').textContent=v.toFixed(3);
+      el.classList.toggle('max',v===mx&&mx!==mn);
+      el.classList.toggle('min',v===mn&&mx!==mn);
+      el.classList.toggle('balancing',!!(info&&((info.bal>>>k)&1)));
+    });
+    const dmv=Math.round((mx-mn)*1000);
+    $('cmax').textContent=mx.toFixed(3)+' V';
+    $('cmin').textContent=mn.toFixed(3)+' V';
+    $('cavg').textContent=avg.toFixed(3)+' V';
+    const del=$('cdelta');
+    del.textContent=dmv+' mV';
+    del.style.color=dmv<20?'var(--ok)':dmv<50?'var(--warn)':'var(--bad)';
+  }
+}
+
+function setState(mode,text){
+  $('dot').className='dot'+(mode==='on'?' on':mode==='demo'?' demo':'');
+  $('st').textContent=text;
+  $('conn').textContent=mode==='on'?'Desconectar':'Conectar';
+  $('demo').textContent=mode==='demo'?'Parar demo':'Demo';
+}
+
+// ---------- Bluetooth ----------
+async function send(data){
+  if(tx.properties.writeWithoutResponse) await tx.writeValueWithoutResponse(data);
+  else await tx.writeValue(data);
+}
+async function poll(){
+  if(busy||!tx) return;
+  busy=true;
+  try{ await send(frame(0x03)); await sleep(350); await send(frame(0x04)); }catch(e){}
+  busy=false;
+}
+async function connect(){
+  if(!navigator.bluetooth){ alert('Abra no Chrome (Android ou PC). Este navegador não tem Web Bluetooth.'); return; }
+  stopDemo();
+  try{
+    dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]});
+    dev.addEventListener('gattserverdisconnected',onDisconnect);
+    setState('off','Conectando…');
+    const svc=await (await dev.gatt.connect()).getPrimaryService(SVC);
+    const rx=await svc.getCharacteristic(RX);
+    tx=await svc.getCharacteristic(TX);
+    await rx.startNotifications();
+    rx.addEventListener('characteristicvaluechanged',onData);
+    setState('on','Conectado · '+(dev.name||'BMS'));
+    poll(); timer=setInterval(poll,2000);
+  }catch(e){ setState('off','Erro: '+e.message); }
+}
+function onDisconnect(){
+  clearInterval(timer); timer=null; tx=null; buf=[];
+  setState('off','Desconectado');
+}
+$('conn').onclick=()=>{ if(dev&&dev.gatt.connected) dev.gatt.disconnect(); else connect(); };
+
+// ---------- Modo demo ----------
+function demoTick(){
+  const c=CHEM[$('chem').value];
+  const base=c.min+(c.max-c.min)*0.72;
+  cells=Array.from({length:13},(_,k)=>+(base+(Math.random()-.5)*0.03+(k===6?0.025:0)).toFixed(3));
+  const v=cells.reduce((a,b)=>a+b,0);
+  info={v, i:-(4+Math.random()*3), rem:12.6, nom:17.5, cyc:42, bal:1<<6, prot:0,
+        soc:72, fet:3, n:13, temps:[26.8+Math.random(),27.5+Math.random()]};
+  render();
+}
+function stopDemo(){ if(demoTimer){ clearInterval(demoTimer); demoTimer=null; setState('off','Desconectado'); } }
+$('demo').onclick=()=>{
+  if(demoTimer){ stopDemo(); return; }
+  if(dev&&dev.gatt.connected) return;
+  setState('demo','Modo demonstração'); demoTick(); demoTimer=setInterval(demoTick,1500);
 };
+$('chem').onchange=render;
 </script>
+</body>
+</html>
