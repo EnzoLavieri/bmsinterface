@@ -28,6 +28,10 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
 .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin:0 0 12px;font-weight:600}
 .top{display:grid;grid-template-columns:auto 1fr;gap:22px;align-items:center}
+.demo-controls{grid-column:1 / -1;display:flex;gap:8px}
+.demo-controls[hidden]{display:none}
+.demo-controls button{flex:1}
+.demo-controls button[aria-pressed="true"]{border-color:var(--acc);color:var(--acc)}
 .ring{width:130px;height:130px;position:relative}
 .ring svg{transform:rotate(-90deg)}
 .ring circle{transition:stroke-dashoffset .6s,stroke .3s}
@@ -119,6 +123,10 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
 
 <main>
   <section class="card top">
+    <div class="demo-controls" id="demo-controls" hidden>
+      <button id="demo-charge" aria-pressed="false">↑ Carga</button>
+      <button id="demo-discharge" aria-pressed="true">↓ Descarga</button>
+    </div>
     <div class="ring">
       <svg width="130" height="130" viewBox="0 0 130 130">
         <circle cx="65" cy="65" r="56" stroke="#262d36" stroke-width="12" fill="none"/>
@@ -200,7 +208,7 @@ const u16=(d,i)=>(d[i]<<8)|d[i+1];
 const s16=(d,i)=>{const v=u16(d,i);return v>32767?v-65536:v};
 const frame=reg=>{const s=0x10000-reg;return new Uint8Array([0xDD,0xA5,reg,0x00,(s>>8)&255,s&255,0x77])};
 
-let dev=null, tx=null, timer=null, demoTimer=null, busy=false, buf=[], info=null, cells=[];
+let dev=null, tx=null, timer=null, demoTimer=null, demoDirection=-1, busy=false, buf=[], info=null, cells=[];
 
 // ---------- Recepção e parser ----------
 function onData(e){
@@ -291,6 +299,7 @@ function render(){
 }
 
 function setState(mode,text){
+  $('demo-controls').hidden=mode!=='demo';
   const header=document.querySelector('header');
   header.classList.toggle('connected',mode==='on');
   $('title').textContent=mode==='on'?(dev?.name||'BMS'):mode==='demo'?'Demonstração':'BMS';
@@ -339,10 +348,18 @@ function demoTick(){
   const base=c.min+(c.max-c.min)*0.72;
   cells=Array.from({length:13},(_,k)=>+(base+(Math.random()-.5)*0.03+(k===6?0.025:0)).toFixed(3));
   const v=cells.reduce((a,b)=>a+b,0);
-  info={v, i:-(4+Math.random()*3), rem:12.6, nom:17.5, cyc:42, bal:1<<6, prot:0,
+  info={v, i:demoDirection*(4+Math.random()*3), rem:12.6, nom:17.5, cyc:42, bal:1<<6, prot:0,
         soc:72, fet:3, n:13, temps:[26.8+Math.random(),27.5+Math.random()]};
   render();
 }
+function setDemoDirection(direction){
+  demoDirection=direction;
+  $('demo-charge').setAttribute('aria-pressed',String(direction>0));
+  $('demo-discharge').setAttribute('aria-pressed',String(direction<0));
+  if(demoTimer) demoTick();
+}
+$('demo-charge').onclick=()=>setDemoDirection(1);
+$('demo-discharge').onclick=()=>setDemoDirection(-1);
 function stopDemo(){ if(demoTimer){ clearInterval(demoTimer); demoTimer=null; setState('off','Desconectado'); } }
 $('demo').onclick=()=>{
   if(demoTimer){ stopDemo(); return; }
