@@ -42,6 +42,19 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .cell.balancing .bal{display:block}
 .stats{display:flex;gap:18px;flex-wrap:wrap;color:var(--mut);font-size:13px}
 .stats b{color:var(--txt);font-variant-numeric:tabular-nums}
+details.more-stats{margin-top:10px;color:var(--mut);font-size:13px}
+details.more-stats summary{cursor:pointer}
+details.more-stats .stats{margin-top:8px}
+details.more-stats{margin:0;color:inherit;font-size:inherit}
+details.more-stats summary{list-style:none}
+details.more-stats summary::-webkit-details-marker{display:none}
+.info-heading{display:flex;align-items:center;justify-content:space-between}
+.info-heading h2{margin:0}
+.expand-arrow{width:9px;height:9px;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);transform:rotate(45deg);margin:0 4px 4px;transition:transform .2s}
+details[open] .expand-arrow{transform:rotate(225deg);margin-bottom:0}
+details.more-stats summary .stats{margin-top:12px}
+details.more-stats .stats{justify-content:space-between}
+.stats-divider{border:0;border-top:1px solid var(--line);margin:12px 0}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .pill{padding:6px 12px;border-radius:999px;background:var(--bg);font-size:13px}
 .pill.on{color:var(--ok)}
@@ -93,14 +106,24 @@ footer{color:var(--mut);font-size:12px;text-align:center;padding:6px 0 18px}
   </section>
 
     <section class="card">
-      <h2>Informacoes</h2>
-      <div class="stats">
-        <span>Máx <b id="cmax">--</b></span>
-        <span>Mín <b id="cmin">--</b></span>
-        <span>Delta <b id="cdelta">--</b></span>  
-        <span>Média <b id="cavg">--</b></span>
-        <span>Ciclos <b id="cyc">--</b></span>
-      </div>
+      <details class="more-stats">
+        <summary>
+          <div class="info-heading">
+            <h2>Informacoes</h2
+              span class="expand-arrow" aria-hidden="true"></span>
+          </div>
+          <div class="stats">
+            <span>Máx <b id="cmax">--</b></span>
+            <span>Mín <b id="cmin">--</b></span>
+            <span>Delta <b id="cdelta">--</b></span>
+          </div>
+        </summary>
+        <hr class="stats-divider">
+        <div class="stats">
+          <span>Média <b id="cavg">--</b></span>
+          <span>Ciclos <b id="cyc">--</b></span>
+        </div>
+      </details>
     </section>
 
   <section class="card">
@@ -210,8 +233,8 @@ function render(){
       el.classList.toggle('balancing',!!(info&&((info.bal>>>k)&1)));
     });
     const dmv=Math.round((mx-mn)*1000);
-    $('cmax').textContent=mx.toFixed(3)+' V';
-    $('cmin').textContent=mn.toFixed(3)+' V';
+    $('cmax').textContent=mx.toFixed(3)+' V (C'+(cells.indexOf(mx)+1)+')';
+    $('cmin').textContent=mn.toFixed(3)+' V (C'+(cells.indexOf(mn)+1)+')';
     $('cavg').textContent=avg.toFixed(3)+' V';
     const del=$('cdelta');
     del.textContent=dmv+' mV';
