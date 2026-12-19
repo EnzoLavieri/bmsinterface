@@ -34,7 +34,7 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .cell{background:var(--bg);border-radius:10px;padding:8px 6px 6px;text-align:center;position:relative;border:1px solid transparent}
 .cell .n{font-size:11px;color:var(--mut)}
 .cell .bar{height:48px;background:#0b0e11;border-radius:6px;margin:6px 0;position:relative;overflow:hidden}
-.cell .fill{position:absolute;bottom:0;left:0;right:0;border-radius:6px;transition:height .4s,background .3s}
+.cell .fill{position:absolute;bottom:0;left:0;right:0;height:var(--level);border-radius:6px;transition:height .4s,background .3s}
 .cell b{font-size:13px;font-variant-numeric:tabular-nums}
 .cell.max{border-color:var(--warn)}
 .cell.min{border-color:var(--acc)}
@@ -50,6 +50,14 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .ok-msg{color:var(--ok);font-size:14px}
 footer{color:var(--mut);font-size:12px;text-align:center;padding:6px 0 18px}
 @media(max-width:520px){.top{grid-template-columns:1fr;justify-items:center}.kpis{width:100%}}
+@media(max-width:600px){
+  .cells{grid-template-columns:1fr;gap:6px}
+  .cell{display:grid;grid-template-columns:36px 1fr 48px;align-items:center;gap:10px;padding:8px 10px;text-align:left}
+  .cell .bar{height:12px;margin:0}
+  .cell .fill{top:0;right:auto;height:100%;width:var(--level);transition:width .4s,background .3s}
+  .cell b{text-align:right}
+  .cell .bal{top:50%;right:auto;left:27px;transform:translateY(-50%)}
+}
 </style>
 </head>
 <body>
@@ -188,7 +196,7 @@ function render(){
       const el=box.children[k];
       const p=Math.max(0,Math.min(1,(v-c.min)/(c.max-c.min)));
       const col=v<c.lo?'var(--bad)':v>c.hi?'var(--warn)':'var(--ok)';
-      el.querySelector('.fill').style.cssText=`height:${(p*100).toFixed(1)}%;background:${col}`;
+      el.querySelector('.fill').style.cssText=`--level:${(p*100).toFixed(1)}%;background:${col}`;
       el.querySelector('b').textContent=v.toFixed(3);
       el.classList.toggle('max',v===mx&&mx!==mn);
       el.classList.toggle('min',v===mn&&mx!==mn);
