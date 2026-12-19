@@ -78,6 +78,8 @@ details.more-stats .stats{justify-content:space-between}
 .stats-divider{border:0;border-top:1px solid var(--line);margin:12px 0}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .pill{padding:6px 12px;border-radius:999px;background:var(--bg);font-size:13px}
+#misc{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+#misc .pill{text-align:center;white-space:nowrap;padding:6px 4px;font-size:clamp(10px,3.1vw,13px)}
 .pill.on{color:var(--ok)}
 .pill.off{color:var(--bad)}
 .alerts .pill{color:var(--bad);background:rgba(239,83,80,.12)}
