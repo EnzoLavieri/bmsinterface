@@ -40,7 +40,7 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .cell.min{border-color:var(--acc)}
 .cell .bal{position:absolute;top:4px;right:6px;font-size:11px;color:var(--warn);display:none}
 .cell.balancing .bal{display:block}
-.stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;color:var(--mut);font-size:13px}
+.stats{display:flex;gap:18px;flex-wrap:wrap;color:var(--mut);font-size:13px}
 .stats b{color:var(--txt);font-variant-numeric:tabular-nums}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .pill{padding:6px 12px;border-radius:999px;background:var(--bg);font-size:13px}
@@ -86,23 +86,29 @@ footer{color:var(--mut);font-size:12px;text-align:center;padding:6px 0 18px}
       <div class="kpi"><span>Capacidade</span><b id="cap">--</b></div>
     </div>
   </section>
-
-  <section class="card">
-    <h2>Células</h2>
-    <div class="cells" id="cells"></div>
-    <div class="stats">
-      <span>Máx <b id="cmax">--</b></span>
-      <span>Mín <b id="cmin">--</b></span>
-      <span>Média <b id="cavg">--</b></span>
-      <span>Delta <b id="cdelta">--</b></span>
-      <span>Ciclos <b id="cyc">--</b></span>
-    </div>
-  </section>
-
+  
   <section class="card">
     <h2>Temperaturas e MOSFETs</h2>
     <div class="row" id="misc"><span class="pill">--</span></div>
   </section>
+
+    <section class="card">
+      <h2>Informacoes</h2>
+      <div class="stats">
+        <span>Máx <b id="cmax">--</b></span>
+        <span>Mín <b id="cmin">--</b></span>
+        <span>Delta <b id="cdelta">--</b></span>  
+        <span>Média <b id="cavg">--</b></span>
+        <span>Ciclos <b id="cyc">--</b></span>
+      </div>
+    </section>
+
+  <section class="card">
+    <h2>Células</h2>
+    <div class="cells" id="cells"></div>
+
+  </section>
+
 
   <section class="card alerts">
     <h2>Proteções</h2>
@@ -175,9 +181,10 @@ function render(){
     $('cap').textContent=info.rem.toFixed(1)+' / '+info.nom.toFixed(1)+' Ah';
     $('cyc').textContent=info.cyc;
     $('misc').innerHTML=
-      info.temps.map((t,k)=>`<span class="pill">🌡 T${k+1} ${t.toFixed(1)} °C</span>`).join('')+
-      `<span class="pill ${info.fet&1?'on':'off'}">Carga ${info.fet&1?'ON':'OFF'}</span>`+
-      `<span class="pill ${info.fet&2?'on':'off'}">Descarga ${info.fet&2?'ON':'OFF'}</span>`;
+      info.temps.map((t,k)=>`<span class="pill">🌡 T${k+1} ${t.toFixed(1)} °C</span>`).join('');
+      // +
+      // `<span class="pill ${info.fet&1?'on':'off'}">Carga ${info.fet&1?'ON':'OFF'}</span>`+
+      // `<span class="pill ${info.fet&2?'on':'off'}">Descarga ${info.fet&2?'ON':'OFF'}</span>`;
     const act=PROT.filter((_,b)=>(info.prot>>b)&1);
     $('alerts').innerHTML=act.length
       ? act.map(a=>`<span class="pill">⚠ ${a}</span>`).join('')
