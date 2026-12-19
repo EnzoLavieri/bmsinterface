@@ -30,16 +30,17 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .kpi{background:var(--bg);border-radius:12px;padding:10px 12px}
 .kpi span{color:var(--mut);font-size:12px;display:block}
 .kpi b{font-size:20px;font-variant-numeric:tabular-nums}
-.cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:8px}
-.cell{background:var(--bg);border-radius:10px;padding:8px 6px 6px;text-align:center;position:relative;border:1px solid transparent}
+.cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px}
+.cell-item{display:flex;align-items:stretch;gap:4px;min-width:0}
+.cell{flex:1;min-width:0;background:var(--bg);border-radius:10px;padding:8px 6px 6px;text-align:center;position:relative;border:1px solid transparent}
 .cell .n{font-size:11px;color:var(--mut)}
 .cell .bar{height:48px;background:#0b0e11;border-radius:6px;margin:6px 0;position:relative;overflow:hidden}
 .cell .fill{position:absolute;bottom:0;left:0;right:0;height:var(--level);border-radius:6px;transition:height .4s,background .3s}
 .cell b{font-size:13px;font-variant-numeric:tabular-nums}
 .cell.max{border-color:var(--warn)}
 .cell.min{border-color:var(--acc)}
-.cell .bal{position:absolute;top:4px;right:6px;font-size:11px;color:var(--warn);display:none}
-.cell.balancing .bal{display:block}
+.bal{display:grid;place-items:center;flex:0 0 auto;aspect-ratio:1;font-size:14px;text-align:center;border:1px solid transparent;border-radius:5px;background:var(--bg);color:var(--mut);opacity:.45}
+.cell-item.balancing .bal{color:var(--warn);border-color:var(--warn);opacity:1}
 .stats{display:flex;gap:18px;flex-wrap:wrap;color:var(--mut);font-size:13px}
 .stats b{color:var(--txt);font-variant-numeric:tabular-nums}
 details.more-stats{margin-top:10px;color:var(--mut);font-size:13px}
@@ -65,11 +66,10 @@ footer{color:var(--mut);font-size:12px;text-align:center;padding:6px 0 18px}
 @media(max-width:520px){.top{grid-template-columns:1fr;justify-items:center}.kpis{width:100%}}
 @media(max-width:600px){
   .cells{grid-template-columns:1fr;gap:6px}
-  .cell{display:grid;grid-template-columns:36px 1fr 48px;align-items:center;gap:10px;padding:8px 10px;text-align:left}
+  .cell{display:grid;grid-template-columns:36px 1fr 48px;align-items:center;padding:8px 10px;text-align:left}
   .cell .bar{height:12px;margin:0}
   .cell .fill{top:0;right:auto;height:100%;width:var(--level);transition:width .4s,background .3s}
   .cell b{text-align:right}
-  .cell .bal{top:50%;right:auto;left:27px;transform:translateY(-50%)}
 }
 </style>
 </head>
@@ -217,20 +217,21 @@ function render(){
     const box=$('cells');
     if(box.children.length!==cells.length){
       box.innerHTML=cells.map((_,k)=>
-        `<div class="cell"><span class="bal">⇄</span><div class="n">C${k+1}</div>
-         <div class="bar"><div class="fill"></div></div><b>--</b></div>`).join('');
+        `<div class="cell-item"><div class="cell"><div class="n">C${k+1}</div>
+         <div class="bar"><div class="fill"></div></div><b>--</b></div><span class="bal">⇄</span></div>`).join('');
     }
     const mx=Math.max(...cells), mn=Math.min(...cells);
     const avg=cells.reduce((a,b)=>a+b,0)/cells.length;
     cells.forEach((v,k)=>{
-      const el=box.children[k];
+      const item=box.children[k];
+      const el=item.querySelector('.cell');
       const p=Math.max(0,Math.min(1,(v-c.min)/(c.max-c.min)));
       const col=v<c.lo?'var(--bad)':v>c.hi?'var(--warn)':'var(--ok)';
       el.querySelector('.fill').style.cssText=`--level:${(p*100).toFixed(1)}%;background:${col}`;
       el.querySelector('b').textContent=v.toFixed(3);
       el.classList.toggle('max',v===mx&&mx!==mn);
       el.classList.toggle('min',v===mn&&mx!==mn);
-      el.classList.toggle('balancing',!!(info&&((info.bal>>>k)&1)));
+      item.classList.toggle('balancing',!!(info&&((info.bal>>>k)&1)));
     });
     const dmv=Math.round((mx-mn)*1000);
     $('cmax').textContent=mx.toFixed(3)+' V (C'+(cells.indexOf(mx)+1)+')';
