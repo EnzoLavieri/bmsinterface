@@ -13,7 +13,7 @@ header h1{font-size:17px;margin:0}
 header small{color:var(--mut)}
 .grow{flex:1;min-width:140px}
 .grow .device-info{min-width:0;overflow-wrap:anywhere}
-header.connected .grow{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header .grow{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .extra-controls{max-width:900px;margin:0 auto;padding:0 16px 12px}
 .extra-controls summary{display:flex;align-items:center;justify-content:center;cursor:pointer;list-style:none;min-height:36px}
 .extra-controls summary::-webkit-details-marker{display:none}
@@ -39,6 +39,9 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 @media(prefers-reduced-motion:reduce){.ring.charging .flow,.ring.discharging .flow{animation:none}}
 .ring .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
 .ring b{font-size:32px}
+.soc-help{border:0;background:transparent;color:var(--mut);font-size:12px;padding:4px;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.soc-balloon{position:absolute;top:calc(100% + 6px);left:0;width:210px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--txt);font-size:13px;box-shadow:0 4px 16px #0006;z-index:3}
+.soc-balloon[hidden]{display:none}
 .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .kpi{background:var(--bg);border-radius:12px;padding:10px 12px}
 .kpi span{color:var(--mut);font-size:12px;display:block}
@@ -79,12 +82,12 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
 @media(max-width:600px),(max-height:500px) and (pointer:coarse){
   header{display:grid;grid-template-columns:10px 1fr 1fr 1fr;gap:8px;padding:10px 12px}
   header .grow{grid-column:2 / -1;min-width:0}
-  header #conn{grid-column:2 / -1}
   header button,header select{min-width:0;min-height:44px;padding:8px 6px;font-size:14px}
   main{padding:10px;gap:10px}
   .card{padding:12px;border-radius:12px;min-width:0}
   .top{grid-template-columns:1fr;gap:12px;justify-items:center}
   .ring{width:112px;height:112px}
+  .soc-balloon{left:50%;transform:translateX(-50%)}
   .ring svg{width:100%;height:100%}
   .ring b{font-size:28px}
   .kpis{width:100%;gap:8px}
@@ -108,8 +111,10 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
 <body>
 <header>
   <span class="dot" id="dot"></span>
-  <div class="grow"><div class="device-info"><h1 id="title">BMS</h1><small id="st">Desconectado</small></div></div>
-  <button class="pri" id="conn">Conectar</button>
+  <div class="grow">
+    <div class="device-info"><h1 id="title">BMS</h1><small id="st">Desconectado</small></div>
+    <button class="pri" id="conn">Conectar</button>
+  </div>
 </header>
 
 <main>
@@ -121,7 +126,8 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
         <circle id="arc" cx="65" cy="65" r="56" stroke-width="12" fill="none" stroke-linecap="round"
           stroke-dasharray="351.86" stroke-dashoffset="351.86" style="stroke:var(--ok)"/>
       </svg>
-      <div class="v"><div><b id="soc">--</b><div style="color:var(--mut);font-size:12px">SOC %</div></div></div>
+      <div class="v"><div><b id="soc">--%</b><div><button class="soc-help" id="soc-help" aria-expanded="false" aria-controls="soc-balloon">SOC</button></div></div></div>
+      <div class="soc-balloon" id="soc-balloon" hidden>State of Charge (SOC) é a estimativa de carga restante da bateria, em porcentagem.</div>
     </div>
     <div class="kpis">
       <div class="kpi"><span>Tensão</span><b id="volt">--</b></div>
@@ -233,7 +239,7 @@ function render(){
     const ring=document.querySelector('.ring');
     ring.classList.toggle('charging',info.i>0.05);
     ring.classList.toggle('discharging',info.i<-0.05);
-    $('soc').textContent=info.soc;
+    $('soc').textContent=info.soc+'%';
     const arc=$('arc');
     arc.style.strokeDashoffset=351.86*(1-info.soc/100);
     arc.style.stroke=info.soc<20?'var(--bad)':info.soc<40?'var(--warn)':'var(--ok)';
@@ -288,8 +294,6 @@ function setState(mode,text){
   const header=document.querySelector('header');
   header.classList.toggle('connected',mode==='on');
   $('title').textContent=mode==='on'?(dev?.name||'BMS'):mode==='demo'?'Demonstração':'BMS';
-  if(mode==='on') document.querySelector('.grow').appendChild($('conn'));
-  else header.appendChild($('conn'));
   $('dot').className='dot'+(mode==='on'?' on':mode==='demo'?' demo':'');
   $('st').textContent=mode==='on'?'Conectado':text;
   $('conn').textContent=mode==='on'?'Desconectar':'Conectar';
@@ -346,6 +350,15 @@ $('demo').onclick=()=>{
   setState('demo','Modo demonstração'); demoTick(); demoTimer=setInterval(demoTick,1500);
 };
 $('chem').onchange=render;
+function showSocHelp(open){
+  $('soc-balloon').hidden=!open;
+  $('soc-help').setAttribute('aria-expanded',String(open));
+}
+$('soc-help').addEventListener('click',()=>showSocHelp($('soc-balloon').hidden));
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#soc-help, #soc-balloon')) showSocHelp(false);
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape') showSocHelp(false)});
 </script>
 </body>
 </html>
