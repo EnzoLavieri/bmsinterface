@@ -24,6 +24,12 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .ring{width:130px;height:130px;position:relative}
 .ring svg{transform:rotate(-90deg)}
 .ring circle{transition:stroke-dashoffset .6s,stroke .3s}
+.ring .flow{opacity:0;transform-origin:65px 65px;stroke-width:2;stroke-dasharray:5 9;fill:none}
+.ring.charging .flow,.ring.discharging .flow{opacity:1;animation:battery-flow 2s linear infinite}
+.ring.charging .flow{stroke:var(--ok)}
+.ring.discharging .flow{stroke:var(--acc);animation-direction:reverse}
+@keyframes battery-flow{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.ring.charging .flow,.ring.discharging .flow{animation:none}}
 .ring .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
 .ring b{font-size:32px}
 .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
@@ -87,6 +93,7 @@ footer{color:var(--mut);font-size:12px;text-align:center;padding:6px 0 18px}
     <div class="ring">
       <svg width="130" height="130">
         <circle cx="65" cy="65" r="56" stroke="#262d36" stroke-width="12" fill="none"/>
+        <circle class="flow" cx="65" cy="65" r="63"/>
         <circle id="arc" cx="65" cy="65" r="56" stroke-width="12" fill="none" stroke-linecap="round"
           stroke-dasharray="351.86" stroke-dashoffset="351.86" style="stroke:var(--ok)"/>
       </svg>
@@ -95,7 +102,7 @@ footer{color:var(--mut);font-size:12px;text-align:center;padding:6px 0 18px}
     <div class="kpis">
       <div class="kpi"><span>Tensão</span><b id="volt">--</b></div>
       <div class="kpi"><span>Corrente</span><b id="curr">--</b></div>
-      <div class="kpi"><span>Potência</span><b id="pow">--</b></div>
+      <div class="kpi"><span id="pow-label">Potência em tempo real</span><b id="pow">--</b></div>
       <div class="kpi"><span>Capacidade</span><b id="cap">--</b></div>
     </div>
   </section>
@@ -192,6 +199,9 @@ function parse(reg,d){
 function render(){
   const c=CHEM[$('chem').value];
   if(info){
+    const ring=document.querySelector('.ring');
+    ring.classList.toggle('charging',info.i>0.05);
+    ring.classList.toggle('discharging',info.i<-0.05);
     $('title').textContent=`Meu BMS · ${info.n||13}S`;
     $('soc').textContent=info.soc;
     const arc=$('arc');
@@ -200,7 +210,8 @@ function render(){
     $('volt').textContent=info.v.toFixed(2)+' V';
     const dir=info.i>0.05?' ↑':info.i<-0.05?' ↓':'';
     $('curr').textContent=info.i.toFixed(2)+' A'+dir;
-    $('pow').textContent=Math.round(info.v*info.i)+' W';
+    $('pow-label').textContent=info.i>0.05?'Potência de carga':info.i<-0.05?'Consumo instantâneo':'Potência em tempo real';
+    $('pow').textContent=Math.round(Math.abs(info.v*info.i))+' W';
     $('cap').textContent=info.rem.toFixed(1)+' / '+info.nom.toFixed(1)+' Ah';
     $('cyc').textContent=info.cyc;
     $('misc').innerHTML=
