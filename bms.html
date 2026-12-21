@@ -50,8 +50,8 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .kpi{background:var(--bg);border-radius:12px;padding:10px 12px}
 .kpi span{color:var(--mut);font-size:12px;display:block}
 .kpi b{font-size:20px;font-variant-numeric:tabular-nums}
-.cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px}
-.cell-item{display:flex;align-items:stretch;gap:4px;min-width:0}
+.cells{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px}
+.cell-item{display:flex;align-items:stretch;gap:4px;min-width:0;position:relative}
 .cell{flex:1;min-width:0;background:var(--bg);border-radius:10px;padding:8px 6px 6px;text-align:center;position:relative;border:1px solid transparent}
 .cell .n{font-size:11px;color:var(--mut)}
 .cell .bar{height:48px;background:#0b0e11;border-radius:6px;margin:6px 0;position:relative;overflow:hidden}
@@ -59,7 +59,7 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .cell b{font-size:13px;font-variant-numeric:tabular-nums}
 .cell.max{border-color:var(--warn)}
 .cell.min{border-color:var(--acc)}
-.bal{display:grid;place-items:center;flex:0 0 auto;aspect-ratio:1;font-size:14px;text-align:center;border:1px solid transparent;border-radius:5px;background:var(--bg);color:var(--mut);opacity:.45}
+.bal{position:absolute;top:5px;right:5px;display:grid;place-items:center;width:20px;height:20px;font-size:12px;line-height:1;text-align:center;border:1px solid transparent;border-radius:5px;background:var(--bg);color:var(--mut);opacity:.45}
 .cell-item.balancing .bal{color:var(--warn);border-color:var(--warn);opacity:1}
 .stats{display:flex;gap:18px;flex-wrap:wrap;color:var(--mut);font-size:13px}
 .stats b{color:var(--txt);font-variant-numeric:tabular-nums}
@@ -102,7 +102,7 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
   .cells{grid-template-columns:1fr;gap:6px}
   .cell-item{gap:6px;align-items:center}
   .cell{display:grid;grid-template-columns:max-content minmax(0,1fr) 48px;align-items:center;gap:6px;padding:8px 10px;text-align:left}
-  .bal{width:34px;flex:0 0 34px;font-size:18px}
+  .bal{position:static;width:34px;height:auto;aspect-ratio:1;flex:0 0 34px;font-size:18px}
   .cell .bar{height:12px;margin:0}
   .cell .fill{top:0;right:auto;height:100%;width:var(--level);transition:width .4s,background .3s}
   .cell b{text-align:right}
@@ -276,6 +276,7 @@ function render(){
       box.innerHTML=cells.map((_,k)=>
         `<div class="cell-item"><div class="cell"><div class="n">C${k+1}</div>
          <div class="bar"><div class="fill"></div></div><b>--</b></div><span class="bal">⇄</span></div>`).join('');
+      layoutCells();
     }
     const mx=Math.max(...cells), mn=Math.min(...cells);
     const avg=cells.reduce((a,b)=>a+b,0)/cells.length;
@@ -299,6 +300,18 @@ function render(){
     del.style.color=dmv<20?'var(--ok)':dmv<50?'var(--warn)':'var(--bad)';
   }
 }
+
+// Define quantas colunas a grade de células usa: o máximo que cabe na largura
+// disponível, redistribuído para que as linhas fiquem equilibradas
+// (ex.: 13 células viram 7 + 6, e não 8 + 5).
+function layoutCells(){
+  const box=$('cells'), n=box.children.length;
+  if(!n) return;
+  const MIN=88, GAP=8;
+  const fit=Math.max(1,Math.floor((box.clientWidth+GAP)/(MIN+GAP)));
+  box.style.setProperty('--cols',Math.ceil(n/Math.ceil(n/fit)));
+}
+new ResizeObserver(layoutCells).observe($('cells'));
 
 function setState(mode,text){
   $('demo-controls').hidden=mode!=='demo';
