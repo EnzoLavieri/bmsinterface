@@ -28,10 +28,14 @@ There is no backend, no build step and no dependency. The whole app is a single 
 
 - **State of charge (SOC) ring**: colored by level (red below 20 %, amber below 40 %, green otherwise). An animated flow around the ring shows whether the battery is charging or discharging. Tap **SOC** under the percentage for a short explanation.
 - **Key figures**: pack voltage, remaining / nominal capacity (Ah), current (with a ↑ / ↓ direction marker) and power in watts. The power label changes with the state (charging power, instantaneous consumption, or real-time power when idle).
-- **Temperatures**: every NTC sensor reported by the BMS (T1, T2, …) in °C.
+- **Estimated time**: time until empty while discharging, or until full while charging, computed from the remaining capacity and a smoothed average of the current.
+- **Temperatures and MOSFETs**: every NTC sensor reported by the BMS (T1, T2, …) in °C, plus the state of the charge and discharge MOSFETs (green when ON, red when OFF). A MOSFET that is OFF means the BMS is blocking that direction, for example because of a protection or a full battery.
 - **Cells**: one bar per cell with its voltage, the highest cell outlined in amber and the lowest in blue, and a ⇄ marker on every cell that is being balanced. Colors adapt to the selected chemistry.
 - **Pack information**: highest cell, lowest cell and delta (spread) are always visible. Expand the section to also see the average cell voltage and the cycle count. The delta turns green below 20 mV, amber below 50 mV and red above that.
 - **Protections**: lists every active protection flag (over/under voltage, over/under temperature, over-current, short circuit, AFE chip error, software lock) or a green "no protection active" message.
+- **Session** (expandable): energy charged and consumed in watt-hours since you connected, peak charge and discharge current, largest cell delta, highest temperature and elapsed time. The **Zerar** (*Reset*) button restarts the counters. Energy is estimated by integrating voltage × current from the readings, so it is a good indication but not a metering-grade value.
+- **BMS model**: after connecting, the hardware name and version reported by the BMS (for example `JBD-SP04S034-L4S-30A-B-U-00`) appears under the device name.
+- **Data integrity**: every frame received is checked against its checksum, and corrupted ones are discarded. If several in a row fail, the header shows "erro de checksum".
 - **Chemistry presets**: Li-ion (3.0–4.2 V per cell) and LiFePO4 (2.5–3.65 V per cell).
 - **Demo mode**: simulates a 13-cell pack so you can try the interface without hardware.
 - **Responsive layout**: on narrow screens the cells become a compact list, and animations respect `prefers-reduced-motion`.
@@ -53,7 +57,7 @@ There is no backend, no build step and no dependency. The whole app is a single 
 1. Open the [live app](https://enzolavieri.github.io/bmsinterface/bms.html) in Chrome or Edge, or [run it locally](#running-locally).
 2. Power the BMS and make sure Bluetooth is on and no other app is connected to it.
 3. Press **Conectar** (*Connect*). The browser shows a device picker listing BMS units that advertise service `0xFF00`. Pick yours and confirm.
-4. The status dot turns green, the header shows the device name, and the dashboard refreshes every 2 seconds. Press **Desconectar** (*Disconnect*) when you are done.
+4. The status dot turns green, the header shows the device name (and, a moment later, the BMS model), and the dashboard refreshes every 2 seconds. Press **Desconectar** (*Disconnect*) when you are done.
 5. At the very bottom of the page, the small chevron (▾) reveals extra controls:
    - a **battery chemistry** selector (*Química da bateria*): `Li-ion` or `LiFePO4`. Pick the one that matches your pack, because it sets the cell bar scale and the low/high warning colors.
    - the **Demo** button (see below).
@@ -66,14 +70,17 @@ There is no backend, no build step and no dependency. The whole app is a single 
 | Capacidade | Remaining / nominal capacity in Ah |
 | Corrente | Current in A. ↑ means charging, ↓ means discharging |
 | Potência de carga / Consumo instantâneo / Potência em tempo real | Charging power / present consumption / power when idle |
-| Temperaturas e MOSFETs | Temperature sensors |
+| Tempo até descarregar / Tempo até carregar / Tempo estimado | Time until empty / time until full / shown when idle or not computable (`--`) |
+| Temperaturas e MOSFETs | Temperature sensors, and the state of the charge (*Carga*) and discharge (*Descarga*) MOSFETs, ON or OFF |
 | Informacoes → Máx / Mín / Delta / Média / Ciclos | Highest cell / lowest cell / difference between them / average cell / charge cycles |
 | Células | Per-cell voltage (C1, C2, …). ⇄ lights up while a cell is balancing |
 | Proteções | Active protection flags, or "Nenhuma proteção ativa" (no protection active) |
+| Sessão → Carregado / Consumido | Energy charged into / drawn from the battery since the session started |
+| Sessão → Pico de carga / Pico de descarga / Delta máx / Temp. máx / Duração | Peak charge current / peak discharge current / largest cell delta / highest temperature / elapsed time |
 
 ## Demo mode
 
-No battery at hand? Open the chevron at the bottom and press **Demo**. The dashboard fills with simulated data (13 cells, 72 % SOC, two temperature sensors, cell 7 balancing). Two buttons appear on top of the dashboard, **↑ Carga** (*Charge*) and **↓ Descarga** (*Discharge*), to preview both current directions. Press **Parar demo** (*Stop demo*) to leave demo mode. Starting a real connection also stops the demo.
+No battery at hand? Open the chevron at the bottom and press **Demo**. The dashboard fills with simulated data (13 cells, 72 % SOC, two temperature sensors, cell 7 balancing). Two buttons appear on top of the dashboard, **↑ Carga** (*Charge*) and **↓ Descarga** (*Discharge*), to preview both current directions. Press **Parar demo** (*Stop demo*) to leave demo mode. The estimated time and the session counters work in demo mode too. Starting a real connection also stops the demo.
 
 ## Running locally
 
@@ -98,18 +105,19 @@ The app uses the Web Bluetooth API to connect to the GATT service `0xFF00` and e
 
 **Request frame** (for register `reg`): `DD A5 <reg> 00 <chk_hi> <chk_lo> 77`, where the checksum is `0x10000 − reg`.
 
-**Response frame**: `DD <reg> <status> <len> <data…> <chk_hi> <chk_lo> 77`, where status `00` means success. Responses can arrive split across several notifications, so incoming bytes are buffered and reassembled before parsing.
+**Response frame**: `DD <reg> <status> <len> <data…> <chk_hi> <chk_lo> 77`, where status `00` means success (`80` is an error) and the checksum is `0x10000 − (status + len + sum of the data bytes)`. Responses can arrive split across several notifications, so incoming bytes are buffered and reassembled before parsing. A frame whose end marker or checksum does not match is dropped, and the parser resynchronizes on the next `DD`.
 
-Every 2 seconds the app requests two registers, 350 ms apart:
+Every 2 seconds the app requests two registers, 350 ms apart. Right after connecting it also requests a third one, once:
 
 | Register | Content |
 | --- | --- |
 | `0x03` | Basic info: total voltage (10 mV), current (signed, 10 mA), remaining and nominal capacity (10 mAh), cycle count, cell balancing bitmask, protection flags, SOC (%), MOSFET status, number of cells, NTC temperatures (0.1 K units) |
 | `0x04` | Cell voltages (mV) |
+| `0x05` | Hardware name and version, as ASCII text (requested once per connection) |
 
-The protection flags, from bit 0 to bit 12, are: cell over-voltage, cell under-voltage, pack over-voltage, pack under-voltage, charge over-temperature, charge under-temperature, discharge over-temperature, discharge under-temperature, charge over-current, discharge over-current, short circuit, AFE chip error and software lock.
+The MOSFET status byte has bit 0 for the charge MOSFET and bit 1 for the discharge MOSFET (`1` means ON). The protection flags, from bit 0 to bit 12, are: cell over-voltage, cell under-voltage, pack over-voltage, pack under-voltage, charge over-temperature, charge under-temperature, discharge over-temperature, discharge under-temperature, charge over-current, discharge over-current, short circuit, AFE chip error and software lock.
 
-The BMS is only ever asked to *read* these two registers.
+The BMS is only ever asked to *read* these three registers.
 
 ## Project structure
 
@@ -122,7 +130,7 @@ bmsinterface/
     └── static.yml              # Deploys the repository to GitHub Pages on every push to main
 ```
 
-Inside `bms.html` the `<script>` is organised in labelled sections: **Recepção e parser** (receive buffer and frame parser), **Interface** (rendering), **Bluetooth** (connection and polling) and **Modo demo** (simulated data). Battery chemistry thresholds live in the `CHEM` constant and protection names in `PROT`.
+Inside `bms.html` the `<script>` is organised in labelled sections: **Recepção e parser** (receive buffer, checksum validation and frame parser), **Sessão** (energy, peaks and current average), **Interface** (rendering), **Bluetooth** (connection and polling) and **Modo demo** (simulated data). Battery chemistry thresholds live in the `CHEM` constant and protection names in `PROT`.
 
 ### Deployment
 
@@ -166,8 +174,6 @@ Open an [issue](https://github.com/EnzoLavieri/bmsinterface/issues) with:
 These are suggestions, not a committed roadmap:
 
 - **Translations**: the UI strings are hardcoded in Portuguese. Extracting them and adding an English version with a language switch would be a great first contribution.
-- **Display the MOSFET (charge/discharge) status**: the value is already parsed (`info.fet`) and the pills are present as commented-out code in `render()`.
-- **Validate the frame checksum** on received data.
 - **Tested hardware list**: tell us which BMS models and devices work for you, so we can document them here.
 - **Other protocols** (for example other BLE BMS families) and **auto-reconnect** after a dropped connection.
 - **History**: a small chart of voltage, current or cell delta over time.
@@ -181,6 +187,7 @@ These are suggestions, not a committed roadmap:
 | The device picker is empty | Check that the BMS is powered and in range, that Bluetooth is on, and that the official app is closed. The picker only lists devices that advertise service `0xFF00`. On Android, also check the nearby-devices or location permission. |
 | Status shows "Erro: …" after picking a device | The device may not expose the expected service or characteristics (`0xFF00`, `0xFF01`, `0xFF02`), or it dropped the connection. Disconnect, power-cycle the BMS if needed, and retry. |
 | Connected, but values stay at `--` | The BMS may use a different protocol or answer with an error status. Open the console and share what you see in an issue. |
+| The header shows "erro de checksum" | Several frames in a row arrived corrupted, which can mean a weak Bluetooth link or a BMS that computes the checksum differently. Move closer to the BMS and reconnect. If it persists, open an issue with your BMS model. |
 | Cell colors look wrong | Select the right chemistry (Li-ion or LiFePO4) in the extra controls at the bottom of the page. |
 
 ## Disclaimer

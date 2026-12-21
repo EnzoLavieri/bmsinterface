@@ -26,10 +26,14 @@ Não há backend, etapa de build nem dependências. O app inteiro é um único a
 
 - **Anel de estado de carga (SOC)**: muda de cor conforme o nível (vermelho abaixo de 20 %, amarelo abaixo de 40 %, verde nos demais casos). Um fluxo animado ao redor do anel indica se a bateria está carregando ou descarregando. Toque em **SOC**, abaixo da porcentagem, para ver uma explicação curta.
 - **Indicadores principais**: tensão do pack, capacidade restante / nominal (Ah), corrente (com seta ↑ / ↓ indicando o sentido) e potência em watts. O rótulo da potência muda conforme o estado (potência de carga, consumo instantâneo ou potência em tempo real quando parado).
-- **Temperaturas**: todos os sensores NTC informados pelo BMS (T1, T2, …) em °C.
+- **Tempo estimado**: tempo até descarregar (durante a descarga) ou até carregar (durante a carga), calculado a partir da capacidade restante e de uma média suavizada da corrente.
+- **Temperaturas e MOSFETs**: todos os sensores NTC informados pelo BMS (T1, T2, …) em °C, mais o estado dos MOSFETs de carga e de descarga (verde quando ON, vermelho quando OFF). MOSFET em OFF significa que o BMS está bloqueando aquele sentido, por exemplo por causa de uma proteção ou de bateria cheia.
 - **Células**: uma barra por célula com a respectiva tensão, a maior célula destacada em amarelo e a menor em azul, e o símbolo ⇄ em cada célula que está sendo balanceada. As cores se adaptam à química selecionada.
 - **Informações do pack**: maior célula, menor célula e delta (diferença) ficam sempre visíveis. Expanda a seção para ver também a média das células e o número de ciclos. O delta fica verde abaixo de 20 mV, amarelo abaixo de 50 mV e vermelho acima disso.
 - **Proteções**: lista cada proteção ativa (sobretensão e subtensão, temperatura alta e baixa, sobrecorrente, curto-circuito, erro no chip AFE, bloqueio por software) ou uma mensagem verde de "Nenhuma proteção ativa".
+- **Sessão** (expansível): energia carregada e consumida em watt-hora desde que você conectou, pico de corrente de carga e de descarga, maior delta entre células, maior temperatura e tempo decorrido. O botão **Zerar** reinicia os contadores. A energia é estimada integrando tensão × corrente a partir das leituras, então é uma boa indicação, mas não um valor de medidor.
+- **Modelo do BMS**: depois de conectar, o nome e a versão do hardware informados pelo BMS (por exemplo `JBD-SP04S034-L4S-30A-B-U-00`) aparecem abaixo do nome do dispositivo.
+- **Integridade dos dados**: todo quadro recebido tem o checksum verificado, e os corrompidos são descartados. Se vários seguidos falharem, o cabeçalho mostra "erro de checksum".
 - **Químicas pré-configuradas**: Li-ion (3,0–4,2 V por célula) e LiFePO4 (2,5–3,65 V por célula).
 - **Modo demonstração**: simula um pack de 13 células para você testar a interface sem hardware.
 - **Layout responsivo**: em telas estreitas as células viram uma lista compacta, e as animações respeitam `prefers-reduced-motion`.
@@ -51,7 +55,7 @@ Não há backend, etapa de build nem dependências. O app inteiro é um único a
 1. Abra o [app online](https://enzolavieri.github.io/bmsinterface/bms.html) no Chrome ou no Edge, ou [execute localmente](#executando-localmente).
 2. Ligue o BMS e confirme que o Bluetooth está ativado e que nenhum outro app está conectado a ele.
 3. Toque em **Conectar**. O navegador mostra um seletor de dispositivos com os BMS que anunciam o serviço `0xFF00`. Escolha o seu e confirme.
-4. O indicador de status fica verde, o cabeçalho mostra o nome do dispositivo e o painel é atualizado a cada 2 segundos. Toque em **Desconectar** quando terminar.
+4. O indicador de status fica verde, o cabeçalho mostra o nome do dispositivo (e, instantes depois, o modelo do BMS) e o painel é atualizado a cada 2 segundos. Toque em **Desconectar** quando terminar.
 5. No final da página, a setinha (▾) revela controles extras:
    - o seletor de **química da bateria** (*Química da bateria*): `Li-ion` ou `LiFePO4`. Escolha a que corresponde ao seu pack, pois ela define a escala das barras das células e as cores de alerta de tensão baixa/alta.
    - o botão **Demo** (veja abaixo).
@@ -64,14 +68,17 @@ Não há backend, etapa de build nem dependências. O app inteiro é um único a
 | Capacidade | Capacidade restante / nominal em Ah |
 | Corrente | Corrente em A. ↑ indica carga e ↓ indica descarga |
 | Potência de carga / Consumo instantâneo / Potência em tempo real | Potência durante a carga / consumo atual / potência quando parado |
-| Temperaturas e MOSFETs | Sensores de temperatura |
+| Tempo até descarregar / Tempo até carregar / Tempo estimado | Tempo até esvaziar / tempo até encher / exibido quando parado ou sem como calcular (`--`) |
+| Temperaturas e MOSFETs | Sensores de temperatura e o estado dos MOSFETs de carga (*Carga*) e de descarga (*Descarga*), ON ou OFF |
 | Informacoes → Máx / Mín / Delta / Média / Ciclos | Maior célula / menor célula / diferença entre elas / média das células / ciclos de carga |
 | Células | Tensão de cada célula (C1, C2, …). O ⇄ acende enquanto a célula está sendo balanceada |
 | Proteções | Proteções ativas, ou "Nenhuma proteção ativa" |
+| Sessão → Carregado / Consumido | Energia que entrou na bateria / saiu dela desde o início da sessão |
+| Sessão → Pico de carga / Pico de descarga / Delta máx / Temp. máx / Duração | Maior corrente de carga / maior corrente de descarga / maior delta entre células / maior temperatura / tempo decorrido |
 
 ## Modo demonstração
 
-Sem uma bateria por perto? Abra a setinha no final da página e toque em **Demo**. O painel é preenchido com dados simulados (13 células, SOC de 72 %, dois sensores de temperatura e a célula 7 em balanceamento). Dois botões aparecem no topo do painel, **↑ Carga** e **↓ Descarga**, para visualizar os dois sentidos da corrente. Toque em **Parar demo** para sair do modo demonstração. Iniciar uma conexão real também encerra a demonstração.
+Sem uma bateria por perto? Abra a setinha no final da página e toque em **Demo**. O painel é preenchido com dados simulados (13 células, SOC de 72 %, dois sensores de temperatura e a célula 7 em balanceamento). Dois botões aparecem no topo do painel, **↑ Carga** e **↓ Descarga**, para visualizar os dois sentidos da corrente. Toque em **Parar demo** para sair do modo demonstração. O tempo estimado e os contadores da sessão também funcionam no modo demonstração. Iniciar uma conexão real também encerra a demonstração.
 
 ## Executando localmente
 
@@ -96,18 +103,19 @@ O app usa a Web Bluetooth API para se conectar ao serviço GATT `0xFF00` e troca
 
 **Quadro de requisição** (para o registrador `reg`): `DD A5 <reg> 00 <chk_hi> <chk_lo> 77`, onde o checksum é `0x10000 − reg`.
 
-**Quadro de resposta**: `DD <reg> <status> <len> <dados…> <chk_hi> <chk_lo> 77`, onde o status `00` indica sucesso. As respostas podem chegar divididas em várias notificações, então os bytes recebidos são armazenados em um buffer e remontados antes de serem interpretados.
+**Quadro de resposta**: `DD <reg> <status> <len> <dados…> <chk_hi> <chk_lo> 77`, onde o status `00` indica sucesso (`80` é erro) e o checksum é `0x10000 − (status + len + soma dos bytes de dados)`. As respostas podem chegar divididas em várias notificações, então os bytes recebidos são armazenados em um buffer e remontados antes de serem interpretados. Um quadro cujo marcador final ou checksum não confere é descartado, e o parser volta a se sincronizar no próximo `DD`.
 
-A cada 2 segundos o app solicita dois registradores, com 350 ms de intervalo entre eles:
+A cada 2 segundos o app solicita dois registradores, com 350 ms de intervalo entre eles. Logo depois de conectar, ele pede também um terceiro, uma única vez:
 
 | Registrador | Conteúdo |
 | --- | --- |
 | `0x03` | Informações básicas: tensão total (10 mV), corrente (com sinal, 10 mA), capacidade restante e nominal (10 mAh), número de ciclos, máscara de balanceamento das células, proteções, SOC (%), estado dos MOSFETs, número de células e temperaturas dos NTCs (unidades de 0,1 K) |
 | `0x04` | Tensão das células (mV) |
+| `0x05` | Nome e versão do hardware, em texto ASCII (pedido uma vez por conexão) |
 
-As flags de proteção, do bit 0 ao bit 12, são: sobretensão de célula, subtensão de célula, sobretensão do pack, subtensão do pack, temperatura alta na carga, temperatura baixa na carga, temperatura alta na descarga, temperatura baixa na descarga, sobrecorrente na carga, sobrecorrente na descarga, curto-circuito, erro no chip AFE e bloqueio por software.
+No byte de estado dos MOSFETs, o bit 0 é o MOSFET de carga e o bit 1 é o de descarga (`1` significa ON). As flags de proteção, do bit 0 ao bit 12, são: sobretensão de célula, subtensão de célula, sobretensão do pack, subtensão do pack, temperatura alta na carga, temperatura baixa na carga, temperatura alta na descarga, temperatura baixa na descarga, sobrecorrente na carga, sobrecorrente na descarga, curto-circuito, erro no chip AFE e bloqueio por software.
 
-O BMS só é consultado para *ler* esses dois registradores.
+O BMS só é consultado para *ler* esses três registradores.
 
 ## Estrutura do projeto
 
@@ -120,7 +128,7 @@ bmsinterface/
     └── static.yml              # Publica o repositório no GitHub Pages a cada push na main
 ```
 
-Dentro do `bms.html`, o `<script>` está organizado em seções comentadas: **Recepção e parser** (buffer de recepção e interpretação dos quadros), **Interface** (renderização), **Bluetooth** (conexão e polling) e **Modo demo** (dados simulados). Os limites de cada química ficam na constante `CHEM` e os nomes das proteções em `PROT`.
+Dentro do `bms.html`, o `<script>` está organizado em seções comentadas: **Recepção e parser** (buffer de recepção, validação do checksum e interpretação dos quadros), **Sessão** (energia, picos e média da corrente), **Interface** (renderização), **Bluetooth** (conexão e polling) e **Modo demo** (dados simulados). Os limites de cada química ficam na constante `CHEM` e os nomes das proteções em `PROT`.
 
 ### Publicação
 
@@ -164,8 +172,6 @@ Abra uma [issue](https://github.com/EnzoLavieri/bmsinterface/issues) informando:
 São sugestões, não um roadmap fechado:
 
 - **Traduções**: os textos da interface estão fixos em português. Extraí-los e adicionar uma versão em inglês com troca de idioma seria uma ótima primeira contribuição.
-- **Exibir o estado dos MOSFETs (carga/descarga)**: o valor já é lido (`info.fet`) e os indicadores existem como código comentado em `render()`.
-- **Validar o checksum** dos quadros recebidos.
 - **Lista de hardware testado**: conte quais modelos de BMS e dispositivos funcionam para você, para documentarmos aqui.
 - **Outros protocolos** (por exemplo, outras famílias de BMS BLE) e **reconexão automática** quando a conexão cair.
 - **Histórico**: um pequeno gráfico de tensão, corrente ou delta das células ao longo do tempo.
@@ -179,6 +185,7 @@ São sugestões, não um roadmap fechado:
 | O seletor de dispositivos aparece vazio | Verifique se o BMS está ligado e ao alcance, se o Bluetooth está ativado e se o app oficial está fechado. O seletor só lista dispositivos que anunciam o serviço `0xFF00`. No Android, confira também a permissão de dispositivos próximos ou de localização. |
 | O status mostra "Erro: …" depois de escolher o dispositivo | O dispositivo pode não expor o serviço ou as características esperadas (`0xFF00`, `0xFF01`, `0xFF02`), ou pode ter derrubado a conexão. Desconecte, reinicie o BMS se necessário e tente de novo. |
 | Conectou, mas os valores continuam em `--` | O BMS pode usar outro protocolo ou responder com um status de erro. Abra o console e compartilhe o que aparecer em uma issue. |
+| O cabeçalho mostra "erro de checksum" | Vários quadros seguidos chegaram corrompidos, o que pode indicar um sinal Bluetooth fraco ou um BMS que calcula o checksum de outra forma. Aproxime-se do BMS e reconecte. Se persistir, abra uma issue informando o modelo do seu BMS. |
 | As cores das células parecem erradas | Selecione a química correta (Li-ion ou LiFePO4) nos controles extras no final da página. |
 
 ## Aviso legal

@@ -50,6 +50,7 @@ main{max-width:900px;margin:auto;padding:16px;display:grid;gap:14px}
 .kpi{background:var(--bg);border-radius:12px;padding:10px 12px}
 .kpi span{color:var(--mut);font-size:12px;display:block}
 .kpi b{font-size:20px;font-variant-numeric:tabular-nums}
+.kpi.wide{grid-column:1 / -1}
 .cells{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px}
 .cell-item{display:flex;align-items:stretch;gap:4px;min-width:0;position:relative}
 .cell{flex:1;min-width:0;background:var(--bg);border-radius:10px;padding:8px 6px 6px;text-align:center;position:relative;border:1px solid transparent}
@@ -76,10 +77,15 @@ details[open] .expand-arrow{transform:rotate(225deg);margin-bottom:0}
 details.more-stats summary .stats{margin-top:12px}
 details.more-stats .stats{justify-content:space-between}
 .stats-divider{border:0;border-top:1px solid var(--line);margin:12px 0}
+.sess-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+.sess-actions .note{margin:0;font-size:12px;color:var(--mut)}
+.sess-actions button{flex:0 0 auto}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .pill{padding:6px 12px;border-radius:999px;background:var(--bg);font-size:13px}
-#misc{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
-#misc .pill{text-align:center;white-space:nowrap;padding:6px 4px;font-size:clamp(10px,3.1vw,13px)}
+#misc,#fets{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+#fets{margin-top:6px}
+#fets:empty{display:none}
+#misc .pill,#fets .pill{text-align:center;white-space:nowrap;padding:6px 4px;font-size:clamp(10px,3.1vw,13px)}
 .pill.on{color:var(--ok)}
 .pill.off{color:var(--bad)}
 .alerts .pill{color:var(--bad);background:rgba(239,83,80,.12)}
@@ -144,12 +150,14 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
       <div class="kpi"><span>Capacidade</span><b id="cap">--</b></div>
       <div class="kpi"><span>Corrente</span><b id="curr">--</b></div>
       <div class="kpi"><span id="pow-label">Potência em tempo real</span><b id="pow">--</b></div>
+      <div class="kpi wide"><span id="eta-label">Tempo estimado</span><b id="eta">--</b></div>
     </div>
   </section>
   
   <section class="card">
     <h2>Temperaturas e MOSFETs</h2>
     <div class="row" id="misc"><span class="pill">--</span></div>
+    <div class="row" id="fets"></div>
   </section>
 
     <section class="card">
@@ -184,6 +192,35 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
     <h2>Proteções</h2>
     <div class="row" id="alerts"><span class="ok-msg">--</span></div>
   </section>
+
+  <section class="card">
+    <details class="more-stats">
+      <summary>
+        <div class="info-heading">
+          <h2>Sessão</h2>
+          <span class="expand-arrow" aria-hidden="true"></span>
+        </div>
+        <div class="stats">
+          <span>Carregado <b id="whin">--</b></span>
+          <span>Consumido <b id="whout">--</b></span>
+        </div>
+      </summary>
+      <hr class="stats-divider">
+      <div class="stats">
+        <span>Pico de carga <b id="pkc">--</b></span>
+        <span>Pico de descarga <b id="pkd">--</b></span>
+        <span>Delta máx <b id="pkdelta">--</b></span>
+      </div>
+      <div class="stats">
+        <span>Temp. máx <b id="pkt">--</b></span>
+        <span>Duração <b id="sdur">--</b></span>
+      </div>
+      <div class="sess-actions">
+        <p class="note">Energia estimada a partir das leituras de tensão e corrente; não substitui um medidor.</p>
+        <button id="sess-reset">Zerar</button>
+      </div>
+    </details>
+  </section>
 </main>
 <footer>Somente leitura · nenhum parâmetro é gravado no BMS</footer>
 <details class="extra-controls">
@@ -210,19 +247,46 @@ const u16=(d,i)=>(d[i]<<8)|d[i+1];
 const s16=(d,i)=>{const v=u16(d,i);return v>32767?v-65536:v};
 const frame=reg=>{const s=0x10000-reg;return new Uint8Array([0xDD,0xA5,reg,0x00,(s>>8)&255,s&255,0x77])};
 
-let dev=null, tx=null, timer=null, demoTimer=null, demoDirection=-1, busy=false, buf=[], info=null, cells=[];
+let dev=null, tx=null, timer=null, demoTimer=null, demoDirection=-1, busy=false, buf=[], info=null, cells=[],
+    sess=null, hwName='', badFrames=0;
 
 // ---------- Recepção e parser ----------
+// Resposta do BMS: DD reg status len dados… chk_hi chk_lo 77
+// O checksum vale 0x10000 − (status + len + soma dos dados).
+function frameValid(f){
+  const len=f[3];
+  if(f[len+6]!==0x77) return false;
+  let sum=0;
+  for(let k=2;k<4+len;k++) sum+=f[k];
+  return ((sum+u16(f,4+len))&0xFFFF)===0;
+}
+// Conta quadros inválidos seguidos; a partir de 3, avisa no cabeçalho.
+function noteFrame(ok){
+  const was=badFrames>=3;
+  badFrames=ok?0:badFrames+1;
+  if(was!==(badFrames>=3)){
+    if(badFrames>=3) console.warn('BMS: quadros recebidos com checksum inválido');
+    updateConnText();
+  }
+}
 function onData(e){
   buf.push(...new Uint8Array(e.target.value.buffer));
   while(buf.length>=7){
     const s=buf.indexOf(0xDD);
     if(s<0){buf=[];return}
     if(s>0) buf=buf.slice(s);
+    if(buf.length<7) return;
+    // Cabeçalho implausível (status diferente de 0x00/0x80 ou tamanho absurdo):
+    // era um 0xDD solto. Anda um byte, em vez de esperar um quadro gigante.
+    if((buf[2]!==0x00&&buf[2]!==0x80)||buf[3]>128){ buf=buf.slice(1); continue; }
     const total=buf[3]+7;
     if(buf.length<total) return;
-    const f=buf.slice(0,total); buf=buf.slice(total);
-    if(f[total-1]!==0x77 || f[2]!==0x00) continue;
+    const f=buf.slice(0,total);
+    // Quadro inválido: descarta só o 0xDD inicial e procura o próximo início
+    if(!frameValid(f)){ buf=buf.slice(1); noteFrame(false); continue; }
+    buf=buf.slice(total);
+    noteFrame(true);
+    if(f[2]!==0x00) continue;
     parse(f[1], f.slice(4,4+f[3]));
   }
 }
@@ -235,11 +299,44 @@ function parse(reg,d){
       v:u16(d,0)/100, i:s16(d,2)/100, rem:u16(d,4)/100, nom:u16(d,6)/100, cyc:u16(d,8),
       bal:(u16(d,12)|(u16(d,14)<<16))>>>0, prot:u16(d,16), soc:d[19], fet:d[20], n:d[21], temps
     };
+    trackInfo();
   } else if(reg===0x04){
     cells=[];
     for(let k=0;k+1<d.length;k+=2) cells.push(u16(d,k)/1000);
+    trackCells();
+  } else if(reg===0x05){
+    // Texto com o modelo/versão do hardware, ex.: "JBD-SP04S034-L4S-30A-B-U-00"
+    hwName=String.fromCharCode(...d).replace(/[^\x20-\x7E]/g,'').trim();
+    updateConnText();
+    return;
   }
   render();
+}
+
+// ---------- Sessão: energia, picos e média de corrente ----------
+function resetSession(){
+  sess={t0:Date.now(), last:0, p:0, whIn:0, whOut:0, pkC:0, pkD:0, pkDelta:0, pkT:null, iAvg:null};
+}
+function trackInfo(){
+  if(!sess) resetSession();
+  const now=Date.now(), i=Math.abs(info.i)<0.05?0:info.i, p=info.v*i;
+  if(sess.last){
+    const dt=(now-sess.last)/1000;
+    // Integra a potência (trapézio); ignora lacunas longas entre leituras
+    if(dt<=10){ const pa=(sess.p+p)/2; if(pa>0) sess.whIn+=pa*dt/3600; else sess.whOut-=pa*dt/3600; }
+  }
+  sess.last=now; sess.p=p;
+  // Média móvel da corrente, usada na estimativa de tempo. Uma mudança brusca
+  // de carga reinicia a média para a estimativa não demorar a acompanhar.
+  if(sess.iAvg===null || Math.abs(info.i-sess.iAvg)>Math.max(2,Math.abs(sess.iAvg)*0.5)) sess.iAvg=info.i;
+  else sess.iAvg+=0.2*(info.i-sess.iAvg);
+  if(i>sess.pkC) sess.pkC=i;
+  if(-i>sess.pkD) sess.pkD=-i;
+  for(const t of info.temps) if(sess.pkT===null||t>sess.pkT) sess.pkT=t;
+}
+function trackCells(){
+  if(!sess) resetSession();
+  if(cells.length) sess.pkDelta=Math.max(sess.pkDelta,Math.round((Math.max(...cells)-Math.min(...cells))*1000));
 }
 
 // ---------- Interface ----------
@@ -260,11 +357,14 @@ function render(){
     $('pow').textContent=Math.round(Math.abs(info.v*info.i))+' W';
     $('cap').textContent=info.rem.toFixed(1)+' / '+info.nom.toFixed(1)+' Ah';
     $('cyc').textContent=info.cyc;
+    const eta=estimate();
+    $('eta-label').textContent=eta.label;
+    $('eta').textContent=eta.text;
     $('misc').innerHTML=
       info.temps.map((t,k)=>`<span class="pill">🌡 T${k+1} ${t.toFixed(1)} °C</span>`).join('');
-      // +
-      // `<span class="pill ${info.fet&1?'on':'off'}">Carga ${info.fet&1?'ON':'OFF'}</span>`+
-      // `<span class="pill ${info.fet&2?'on':'off'}">Descarga ${info.fet&2?'ON':'OFF'}</span>`;
+    $('fets').innerHTML=
+      `<span class="pill ${info.fet&1?'on':'off'}">Carga ${info.fet&1?'ON':'OFF'}</span>`+
+      `<span class="pill ${info.fet&2?'on':'off'}">Descarga ${info.fet&2?'ON':'OFF'}</span>`;
     const act=PROT.filter((_,b)=>(info.prot>>b)&1);
     $('alerts').innerHTML=act.length
       ? act.map(a=>`<span class="pill">⚠ ${a}</span>`).join('')
@@ -297,8 +397,40 @@ function render(){
     $('cavg').textContent=avg.toFixed(3)+' V';
     const del=$('cdelta');
     del.textContent=dmv+' mV';
-    del.style.color=dmv<20?'var(--ok)':dmv<50?'var(--warn)':'var(--bad)';
+    del.style.color=dColor(dmv);
   }
+  renderSession();
+}
+
+const dColor=mv=>mv<20?'var(--ok)':mv<50?'var(--warn)':'var(--bad)';
+const fmtWh=x=>x<1000?x.toFixed(1)+' Wh':(x/1000).toFixed(2)+' kWh';
+function fmtDur(h){
+  const m=Math.round(h*60);
+  if(!isFinite(m)||m<0) return '--';
+  if(m>=100*60) return '> 99 h';
+  if(m<1) return '< 1 min';
+  const hh=Math.floor(m/60), mm=m%60;
+  return hh?hh+' h '+String(mm).padStart(2,'0')+' min':mm+' min';
+}
+// Tempo até descarregar/carregar, a partir da capacidade (Ah) e da corrente média
+function estimate(){
+  const idle={label:'Tempo estimado', text:'--'};
+  if(Math.abs(info.i)<=0.05) return idle;
+  const avg=sess&&sess.iAvg!==null&&Math.sign(sess.iAvg)===Math.sign(info.i)?sess.iAvg:info.i;
+  if(avg<0) return info.rem>0?{label:'Tempo até descarregar', text:fmtDur(info.rem/-avg)}:idle;
+  return info.nom>info.rem?{label:'Tempo até carregar', text:fmtDur((info.nom-info.rem)/avg)}:idle;
+}
+function renderSession(){
+  if(!sess) return;
+  $('whin').textContent=fmtWh(sess.whIn);
+  $('whout').textContent=fmtWh(sess.whOut);
+  $('pkc').textContent=sess.pkC.toFixed(2)+' A';
+  $('pkd').textContent=sess.pkD.toFixed(2)+' A';
+  const pd=$('pkdelta');
+  pd.textContent=sess.pkDelta+' mV';
+  pd.style.color=dColor(sess.pkDelta);
+  $('pkt').textContent=sess.pkT===null?'--':sess.pkT.toFixed(1)+' °C';
+  $('sdur').textContent=fmtDur((Date.now()-sess.t0)/3600000);
 }
 
 // Define quantas colunas a grade de células usa: o máximo que cabe na largura
@@ -323,16 +455,25 @@ function setState(mode,text){
   $('conn').textContent=mode==='on'?'Desconectar':'Conectar';
   $('demo').textContent=mode==='demo'?'Parar demo':'Demo';
 }
+// Texto de status enquanto conectado: modelo do BMS (reg. 0x05) e aviso de checksum
+function updateConnText(){
+  if(!document.querySelector('header').classList.contains('connected')) return;
+  $('st').textContent='Conectado'+(hwName?' · '+hwName:'')+(badFrames>=3?' · erro de checksum':'');
+}
 
 // ---------- Bluetooth ----------
 async function send(data){
   if(tx.properties.writeWithoutResponse) await tx.writeValueWithoutResponse(data);
   else await tx.writeValue(data);
 }
-async function poll(){
+async function poll(first){
   if(busy||!tx) return;
   busy=true;
-  try{ await send(frame(0x03)); await sleep(350); await send(frame(0x04)); }catch(e){}
+  try{
+    await send(frame(0x03)); await sleep(350); await send(frame(0x04));
+    // O modelo do hardware não muda: pede só na primeira leitura da conexão
+    if(first===true){ await sleep(350); await send(frame(0x05)); }
+  }catch(e){}
   busy=false;
 }
 async function connect(){
@@ -347,12 +488,13 @@ async function connect(){
     tx=await svc.getCharacteristic(TX);
     await rx.startNotifications();
     rx.addEventListener('characteristicvaluechanged',onData);
+    hwName=''; badFrames=0; resetSession();
     setState('on','Conectado · '+(dev.name||'BMS'));
-    poll(); timer=setInterval(poll,2000);
+    poll(true); timer=setInterval(poll,2000);
   }catch(e){ setState('off','Erro: '+e.message); }
 }
 function onDisconnect(){
-  clearInterval(timer); timer=null; tx=null; buf=[];
+  clearInterval(timer); timer=null; tx=null; buf=[]; hwName=''; badFrames=0;
   setState('off','Desconectado');
 }
 $('conn').onclick=()=>{ if(dev&&dev.gatt.connected) dev.gatt.disconnect(); else connect(); };
@@ -365,6 +507,7 @@ function demoTick(){
   const v=cells.reduce((a,b)=>a+b,0);
   info={v, i:demoDirection*(4+Math.random()*3), rem:12.6, nom:17.5, cyc:42, bal:1<<6, prot:0,
         soc:72, fet:3, n:13, temps:[26.8+Math.random(),27.5+Math.random()]};
+  trackInfo(); trackCells();
   render();
 }
 function setDemoDirection(direction){
@@ -379,9 +522,11 @@ function stopDemo(){ if(demoTimer){ clearInterval(demoTimer); demoTimer=null; se
 $('demo').onclick=()=>{
   if(demoTimer){ stopDemo(); return; }
   if(dev&&dev.gatt.connected) return;
+  resetSession(); hwName=''; badFrames=0;
   setState('demo','Modo demonstração'); demoTick(); demoTimer=setInterval(demoTick,1500);
 };
 $('chem').onchange=render;
+$('sess-reset').onclick=()=>{ resetSession(); render(); };
 function showSocHelp(open){
   $('soc-balloon').hidden=!open;
   $('soc-help').setAttribute('aria-expanded',String(open));
