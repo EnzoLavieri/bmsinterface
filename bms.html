@@ -232,310 +232,624 @@ footer{color:var(--mut);font-size:12px;text-align:center;}
 </details>
 
 <script>
-const SVC=0xff00, RX=0xff01, TX=0xff02;
-const CHEM={
-  liion:{min:3.0, max:4.2,  lo:3.3, hi:4.15},
-  lfp:  {min:2.5, max:3.65, lo:2.9, hi:3.55}
+/*
+ * =============================================================================
+ *  VISÃO GERAL: como esta página conversa com a bateria
+ * =============================================================================
+ *
+ *  BMS (Battery Management System) é a placa da bateria que mede tensão,
+ *  corrente e temperatura e protege as células.
+ *
+ *  O BLUETOOTH (BLE, Bluetooth Low Energy)
+ *  Um aparelho BLE organiza o que oferece em "serviços", e cada serviço tem
+ *  "características", que funcionam como caixas de correio. Cada um tem um
+ *  número de identificação (UUID). No nosso BMS:
+ *
+ *    Aparelho (BMS)
+ *    └── Serviço 0xFF00
+ *        ├── Característica 0xFF01: o BMS deixa as respostas aqui, e nós lemos
+ *        └── Característica 0xFF02: nós deixamos os pedidos aqui, e o BMS lê
+ *
+ *  Para não ter que ficar olhando a caixa 0xFF01, ativamos as "notificações":
+ *  o navegador chama uma função nossa sempre que chegam bytes novos.
+ *
+ *  O PROTOCOLO DO BMS (JBD / Xiaoxiang)
+ *  O Bluetooth só transporta bytes. O significado deles é definido pelo
+ *  fabricante do BMS, em mensagens chamadas "quadros" (frames):
+ *
+ *    Pedido:    DD  A5  registrador  00                        checksum(2)  77
+ *    Resposta:  DD  registrador  status  tamanho  dados...     checksum(2)  77
+ *
+ *    - DD e 77 marcam o início e o fim do quadro.
+ *    - A5 quer dizer "ler". Este app nunca envia comandos de escrita.
+ *    - registrador é o assunto do pedido (ver as constantes REGISTER_...).
+ *    - checksum é uma conta feita com os bytes, para detectar erros no caminho.
+ *
+ *  O CAMINHO DOS DADOS (bom roteiro para ler o código)
+ *    1. connect()          abre a conexão quando o usuário clica em Conectar
+ *    2. requestReadings()  a cada 2 s, envia os pedidos de leitura
+ *    3. onBytesReceived()  junta os bytes que chegam até formar um quadro
+ *    4. parseResponse()    transforma os bytes em volts, ampères, °C...
+ *    5. render()           mostra os valores na tela
+ *
+ *  Números começados com 0x estão em hexadecimal: 0xFF = 255, 0x10 = 16.
+ */
+
+// ---------- Endereços Bluetooth ----------
+const BMS_SERVICE_UUID = 0xff00;
+const NOTIFY_CHARACTERISTIC_UUID = 0xff01; // BMS → navegador (respostas)
+const WRITE_CHARACTERISTIC_UUID = 0xff02;  // navegador → BMS (pedidos)
+
+// ---------- Protocolo do BMS ----------
+const FRAME_START = 0xDD;
+const FRAME_END = 0x77;
+const COMMAND_READ = 0xA5;
+const STATUS_OK = 0x00;
+const STATUS_ERROR = 0x80;
+
+// Registradores: o que podemos perguntar ao BMS
+const REGISTER_BASIC_INFO = 0x03;    // tensão, corrente, carga, temperaturas...
+const REGISTER_CELL_VOLTAGES = 0x04; // tensão de cada célula
+const REGISTER_HARDWARE_NAME = 0x05; // modelo do BMS, em texto
+
+const FRAME_HEADER_SIZE = 4; // início + registrador + status + tamanho
+const FRAME_EXTRA_BYTES = 7; // tudo que não é dado: cabeçalho (4) + checksum (2) + fim (1)
+const MAX_DATA_LENGTH = 128; // acima disso, consideramos que o tamanho recebido é lixo
+
+const POLL_INTERVAL_MS = 2000;   // intervalo entre as leituras
+const REQUEST_GAP_MS = 350;      // pausa entre um pedido e outro da mesma leitura
+const BAD_FRAMES_TO_WARN = 3;    // quadros inválidos seguidos até avisar o usuário
+
+// ---------- Bateria ----------
+// Corrente (A) tão baixa que consideramos a bateria parada. Em todo o código,
+// corrente positiva = carregando e corrente negativa = descarregando.
+const IDLE_CURRENT = 0.05;
+
+// Tensões por célula (V). barMin/barMax são os extremos da barra de cada célula;
+// abaixo de lowAlert ela fica vermelha e acima de highAlert, amarela.
+const CHEMISTRIES = {
+  liion: {barMin: 3.0, barMax: 4.2,  lowAlert: 3.3, highAlert: 4.15},
+  lfp:   {barMin: 2.5, barMax: 3.65, lowAlert: 2.9, highAlert: 3.55}
 };
-const PROT=['Sobretensão de célula','Subtensão de célula','Sobretensão do pack','Subtensão do pack',
-  'Temp. alta na carga','Temp. baixa na carga','Temp. alta na descarga','Temp. baixa na descarga',
-  'Sobrecorrente na carga','Sobrecorrente na descarga','Curto-circuito','Erro no chip AFE','Bloqueio por software'];
 
-const $=id=>document.getElementById(id);
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const u16=(d,i)=>(d[i]<<8)|d[i+1];
-const s16=(d,i)=>{const v=u16(d,i);return v>32767?v-65536:v};
-const frame=reg=>{const s=0x10000-reg;return new Uint8Array([0xDD,0xA5,reg,0x00,(s>>8)&255,s&255,0x77])};
+// A posição na lista é o número do bit no campo de proteções enviado pelo BMS
+// (bit 0 = sobretensão de célula, bit 1 = subtensão de célula...). Não reordenar.
+const PROTECTION_NAMES = [
+  'Sobretensão de célula', 'Subtensão de célula', 'Sobretensão do pack', 'Subtensão do pack',
+  'Temp. alta na carga', 'Temp. baixa na carga', 'Temp. alta na descarga', 'Temp. baixa na descarga',
+  'Sobrecorrente na carga', 'Sobrecorrente na descarga', 'Curto-circuito', 'Erro no chip AFE', 'Bloqueio por software'
+];
 
-let dev=null, tx=null, timer=null, demoTimer=null, demoDirection=-1, busy=false, buf=[], info=null, cells=[],
-    sess=null, hwName='', badFrames=0;
+// MOSFETs são as "chaves" eletrônicas que liberam ou bloqueiam a corrente.
+// Cada uma ocupa um bit do mesmo byte.
+const CHARGE_MOSFET_BIT = 1;    // bit 0
+const DISCHARGE_MOSFET_BIT = 2; // bit 1
+
+// Comprimento do círculo do SOC no SVG (2 × π × raio 56)
+const RING_LENGTH = 351.86;
+
+// ---------- Funções auxiliares ----------
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Um byte só vai até 255, então o BMS envia números maiores em 2 bytes, com o
+// mais significativo primeiro. Ex.: 0x05 0x2C → 5 × 256 + 44 = 1324.
+const readUint16 = (bytes, index) => (bytes[index] << 8) | bytes[index + 1];
+
+// Igual ao anterior, mas aceita negativos: de 32768 para cima, o valor
+// representa um número negativo (complemento de dois).
+const readInt16 = (bytes, index) => {
+  const value = readUint16(bytes, index);
+  return value > 32767 ? value - 65536 : value;
+};
+
+// Monta o pedido de leitura de um registrador.
+// Ex.: registrador 0x03 → DD A5 03 00 FF FD 77
+const buildReadRequest = register => {
+  const checksum = 0x10000 - register;
+  return new Uint8Array([
+    FRAME_START, COMMAND_READ, register, 0x00,
+    (checksum >> 8) & 255, checksum & 255, // checksum dividido em 2 bytes
+    FRAME_END
+  ]);
+};
+
+// ---------- Estado da aplicação ----------
+// Conexão
+let device = null;              // o BMS escolhido pelo usuário
+let writeCharacteristic = null; // a "caixa" 0xFF02, onde escrevemos os pedidos
+let pollTimer = null;
+let isRequesting = false;       // evita começar uma leitura com outra em andamento
+let receiveBuffer = [];         // bytes recebidos que ainda não formaram um quadro
+let badFrameCount = 0;          // quadros inválidos seguidos
+let hardwareName = '';
+
+// Últimas leituras
+let batteryInfo = null;  // dados do registrador 0x03 (ver parseResponse)
+let cellVoltages = [];   // tensão de cada célula, em volts
+let session = null;      // totais e picos desde a conexão (ver resetSession)
+
+// Modo demo
+let demoTimer = null;
+let demoDirection = -1;  // 1 = carregando, -1 = descarregando
 
 // ---------- Recepção e parser ----------
-// Resposta do BMS: DD reg status len dados… chk_hi chk_lo 77
-// O checksum vale 0x10000 − (status + len + soma dos dados).
-function frameValid(f){
-  const len=f[3];
-  if(f[len+6]!==0x77) return false;
-  let sum=0;
-  for(let k=2;k<4+len;k++) sum+=f[k];
-  return ((sum+u16(f,4+len))&0xFFFF)===0;
+// Posição de cada byte na resposta do BMS:
+//   [0] DD  [1] registrador  [2] status  [3] tamanho  [4...] dados  checksum(2)  77
+
+// O checksum enviado pelo BMS vale 0x10000 − (status + tamanho + soma dos dados).
+// Por isso, somando tudo de novo com o checksum, os 16 bits finais têm que dar zero.
+function isFrameValid(frame) {
+  const dataLength = frame[3];
+  const checksumIndex = FRAME_HEADER_SIZE + dataLength;
+  if (frame[checksumIndex + 2] !== FRAME_END) return false;
+  let sum = 0;
+  for (let i = 2; i < checksumIndex; i++) sum += frame[i];
+  return ((sum + readUint16(frame, checksumIndex)) & 0xFFFF) === 0;
 }
-// Conta quadros inválidos seguidos; a partir de 3, avisa no cabeçalho.
-function noteFrame(ok){
-  const was=badFrames>=3;
-  badFrames=ok?0:badFrames+1;
-  if(was!==(badFrames>=3)){
-    if(badFrames>=3) console.warn('BMS: quadros recebidos com checksum inválido');
-    updateConnText();
-  }
-}
-function onData(e){
-  buf.push(...new Uint8Array(e.target.value.buffer));
-  while(buf.length>=7){
-    const s=buf.indexOf(0xDD);
-    if(s<0){buf=[];return}
-    if(s>0) buf=buf.slice(s);
-    if(buf.length<7) return;
-    // Cabeçalho implausível (status diferente de 0x00/0x80 ou tamanho absurdo):
-    // era um 0xDD solto. Anda um byte, em vez de esperar um quadro gigante.
-    if((buf[2]!==0x00&&buf[2]!==0x80)||buf[3]>128){ buf=buf.slice(1); continue; }
-    const total=buf[3]+7;
-    if(buf.length<total) return;
-    const f=buf.slice(0,total);
-    // Quadro inválido: descarta só o 0xDD inicial e procura o próximo início
-    if(!frameValid(f)){ buf=buf.slice(1); noteFrame(false); continue; }
-    buf=buf.slice(total);
-    noteFrame(true);
-    if(f[2]!==0x00) continue;
-    parse(f[1], f.slice(4,4+f[3]));
+
+// Conta quadros inválidos seguidos e mostra (ou retira) o aviso no cabeçalho.
+function trackFrameErrors(isValid) {
+  const wasWarning = badFrameCount >= BAD_FRAMES_TO_WARN;
+  badFrameCount = isValid ? 0 : badFrameCount + 1;
+  const isWarning = badFrameCount >= BAD_FRAMES_TO_WARN;
+  if (wasWarning !== isWarning) {
+    if (isWarning) console.warn('BMS: quadros recebidos com checksum inválido');
+    updateStatusText();
   }
 }
 
-function parse(reg,d){
-  if(reg===0x03){
-    const ntc=d[22], temps=[];
-    for(let k=0;k<ntc;k++) temps.push((u16(d,23+k*2)-2731)/10);
-    info={
-      v:u16(d,0)/100, i:s16(d,2)/100, rem:u16(d,4)/100, nom:u16(d,6)/100, cyc:u16(d,8),
-      bal:(u16(d,12)|(u16(d,14)<<16))>>>0, prot:u16(d,16), soc:d[19], fet:d[20], n:d[21], temps
+// Chamada pelo navegador a cada notificação do BMS.
+// Uma notificação BLE carrega poucos bytes, então uma resposta costuma chegar em
+// pedaços. Guardamos tudo em receiveBuffer e só interpretamos quadros completos.
+function onBytesReceived(event) {
+  receiveBuffer.push(...new Uint8Array(event.target.value.buffer));
+
+  while (receiveBuffer.length >= FRAME_EXTRA_BYTES) {
+    // Descarta o que vier antes do início de um quadro
+    const startIndex = receiveBuffer.indexOf(FRAME_START);
+    if (startIndex < 0) { receiveBuffer = []; return; }
+    if (startIndex > 0) receiveBuffer = receiveBuffer.slice(startIndex);
+    if (receiveBuffer.length < FRAME_EXTRA_BYTES) return;
+
+    // 0xDD também pode aparecer no meio dos dados. Se o status ou o tamanho não
+    // fazem sentido, não era um início de verdade: anda um byte e procura o
+    // próximo, em vez de esperar um quadro gigante que nunca vai chegar.
+    const status = receiveBuffer[2];
+    const dataLength = receiveBuffer[3];
+    if ((status !== STATUS_OK && status !== STATUS_ERROR) || dataLength > MAX_DATA_LENGTH) {
+      receiveBuffer = receiveBuffer.slice(1);
+      continue;
+    }
+
+    // Ainda faltam bytes: espera a próxima notificação
+    const frameLength = dataLength + FRAME_EXTRA_BYTES;
+    if (receiveBuffer.length < frameLength) return;
+
+    // Quadro inválido: descarta só o 0xDD inicial e procura o próximo início
+    const frame = receiveBuffer.slice(0, frameLength);
+    if (!isFrameValid(frame)) {
+      receiveBuffer = receiveBuffer.slice(1);
+      trackFrameErrors(false);
+      continue;
+    }
+
+    receiveBuffer = receiveBuffer.slice(frameLength);
+    trackFrameErrors(true);
+    if (status !== STATUS_OK) continue; // o BMS respondeu, mas com erro
+
+    const register = frame[1];
+    const data = frame.slice(FRAME_HEADER_SIZE, FRAME_HEADER_SIZE + dataLength);
+    parseResponse(register, data);
+  }
+}
+
+// Converte os dados de uma resposta em valores com unidade.
+// O BMS só envia números inteiros, por isso as divisões: a tensão, por exemplo,
+// vem em unidades de 10 mV, então 1324 / 100 = 13,24 V.
+function parseResponse(register, data) {
+  if (register === REGISTER_BASIC_INFO) {
+    // Temperaturas vêm em décimos de kelvin; 2731 equivale a 0 °C
+    const sensorCount = data[22];
+    const temperatures = [];
+    for (let i = 0; i < sensorCount; i++) temperatures.push((readUint16(data, 23 + i * 2) - 2731) / 10);
+
+    batteryInfo = {
+      voltage: readUint16(data, 0) / 100,     // V
+      current: readInt16(data, 2) / 100,      // A (+ carregando, − descarregando)
+      remainingAh: readUint16(data, 4) / 100, // carga restante, em Ah
+      nominalAh: readUint16(data, 6) / 100,   // capacidade total, em Ah
+      cycles: readUint16(data, 8),
+      // Um bit por célula (1 = balanceando): bytes 12-13 trazem as células 1 a 16
+      // e bytes 14-15, as células 17 a 32. O ">>> 0" mantém o número positivo.
+      balanceBits: (readUint16(data, 12) | (readUint16(data, 14) << 16)) >>> 0,
+      protectionBits: readUint16(data, 16),   // um bit por proteção (PROTECTION_NAMES)
+      soc: data[19],                          // carga restante, em %
+      mosfetBits: data[20],
+      cellCount: data[21],
+      temperatures                            // °C
     };
-    trackInfo();
-  } else if(reg===0x04){
-    cells=[];
-    for(let k=0;k+1<d.length;k+=2) cells.push(u16(d,k)/1000);
-    trackCells();
-  } else if(reg===0x05){
-    // Texto com o modelo/versão do hardware, ex.: "JBD-SP04S034-L4S-30A-B-U-00"
-    hwName=String.fromCharCode(...d).replace(/[^\x20-\x7E]/g,'').trim();
-    updateConnText();
+    updateSessionFromInfo();
+  } else if (register === REGISTER_CELL_VOLTAGES) {
+    // 2 bytes por célula, em milivolts
+    cellVoltages = [];
+    for (let i = 0; i + 1 < data.length; i += 2) cellVoltages.push(readUint16(data, i) / 1000);
+    updateSessionFromCells();
+  } else if (register === REGISTER_HARDWARE_NAME) {
+    // Texto com o modelo/versão do hardware, ex.: "JBD-SP04S034-L4S-30A-B-U-00".
+    // O replace remove caracteres que não são imprimíveis.
+    hardwareName = String.fromCharCode(...data).replace(/[^\x20-\x7E]/g, '').trim();
+    updateStatusText();
     return;
   }
   render();
 }
 
 // ---------- Sessão: energia, picos e média de corrente ----------
-function resetSession(){
-  sess={t0:Date.now(), last:0, p:0, whIn:0, whOut:0, pkC:0, pkD:0, pkDelta:0, pkT:null, iAvg:null};
+function resetSession() {
+  session = {
+    startedAt: Date.now(),
+    lastReadingAt: 0,         // 0 = ainda não houve leitura
+    lastPower: 0,             // W
+    chargedWh: 0,
+    consumedWh: 0,
+    peakChargeCurrent: 0,     // A
+    peakDischargeCurrent: 0,  // A
+    peakCellDelta: 0,         // mV
+    peakTemperature: null,    // °C
+    averageCurrent: null      // A
+  };
 }
-function trackInfo(){
-  if(!sess) resetSession();
-  const now=Date.now(), i=Math.abs(info.i)<0.05?0:info.i, p=info.v*i;
-  if(sess.last){
-    const dt=(now-sess.last)/1000;
-    // Integra a potência (trapézio); ignora lacunas longas entre leituras
-    if(dt<=10){ const pa=(sess.p+p)/2; if(pa>0) sess.whIn+=pa*dt/3600; else sess.whOut-=pa*dt/3600; }
+
+function updateSessionFromInfo() {
+  if (!session) resetSession();
+  const now = Date.now();
+  const current = Math.abs(batteryInfo.current) < IDLE_CURRENT ? 0 : batteryInfo.current;
+  const power = batteryInfo.voltage * current;
+
+  // Energia (Wh) = potência média entre as duas últimas leituras × tempo entre
+  // elas. Lacunas longas (mais de 10 s) são ignoradas.
+  if (session.lastReadingAt) {
+    const elapsedSeconds = (now - session.lastReadingAt) / 1000;
+    if (elapsedSeconds <= 10) {
+      const averagePower = (session.lastPower + power) / 2;
+      if (averagePower > 0) session.chargedWh += averagePower * elapsedSeconds / 3600;
+      else session.consumedWh -= averagePower * elapsedSeconds / 3600;
+    }
   }
-  sess.last=now; sess.p=p;
+  session.lastReadingAt = now;
+  session.lastPower = power;
+
   // Média móvel da corrente, usada na estimativa de tempo. Uma mudança brusca
   // de carga reinicia a média para a estimativa não demorar a acompanhar.
-  if(sess.iAvg===null || Math.abs(info.i-sess.iAvg)>Math.max(2,Math.abs(sess.iAvg)*0.5)) sess.iAvg=info.i;
-  else sess.iAvg+=0.2*(info.i-sess.iAvg);
-  if(i>sess.pkC) sess.pkC=i;
-  if(-i>sess.pkD) sess.pkD=-i;
-  for(const t of info.temps) if(sess.pkT===null||t>sess.pkT) sess.pkT=t;
+  const isFirstReading = session.averageCurrent === null;
+  if (isFirstReading || Math.abs(batteryInfo.current - session.averageCurrent) > Math.max(2, Math.abs(session.averageCurrent) * 0.5)) {
+    session.averageCurrent = batteryInfo.current;
+  } else {
+    session.averageCurrent += 0.2 * (batteryInfo.current - session.averageCurrent);
+  }
+
+  if (current > session.peakChargeCurrent) session.peakChargeCurrent = current;
+  if (-current > session.peakDischargeCurrent) session.peakDischargeCurrent = -current;
+  for (const temperature of batteryInfo.temperatures) {
+    if (session.peakTemperature === null || temperature > session.peakTemperature) session.peakTemperature = temperature;
+  }
 }
-function trackCells(){
-  if(!sess) resetSession();
-  if(cells.length) sess.pkDelta=Math.max(sess.pkDelta,Math.round((Math.max(...cells)-Math.min(...cells))*1000));
+
+function updateSessionFromCells() {
+  if (!session) resetSession();
+  if (cellVoltages.length) {
+    const deltaMv = Math.round((Math.max(...cellVoltages) - Math.min(...cellVoltages)) * 1000);
+    session.peakCellDelta = Math.max(session.peakCellDelta, deltaMv);
+  }
 }
 
 // ---------- Interface ----------
-function render(){
-  const c=CHEM[$('chem').value];
-  if(info){
-    const ring=document.querySelector('.ring');
-    ring.classList.toggle('charging',info.i>0.05);
-    ring.classList.toggle('discharging',info.i<-0.05);
-    $('soc').textContent=info.soc+'%';
-    const arc=$('arc');
-    arc.style.strokeDashoffset=351.86*(1-info.soc/100);
-    arc.style.stroke=info.soc<20?'var(--bad)':info.soc<40?'var(--warn)':'var(--ok)';
-    $('volt').textContent=info.v.toFixed(2)+' V';
-    const dir=info.i>0.05?' ↑':info.i<-0.05?' ↓':'';
-    $('curr').textContent=info.i.toFixed(2)+' A'+dir;
-    $('pow-label').textContent=info.i>0.05?'Potência de carga':info.i<-0.05?'Consumo instantâneo':'Potência em tempo real';
-    $('pow').textContent=Math.round(Math.abs(info.v*info.i))+' W';
-    $('cap').textContent=info.rem.toFixed(1)+' / '+info.nom.toFixed(1)+' Ah';
-    $('cyc').textContent=info.cyc;
-    const eta=estimate();
-    $('eta-label').textContent=eta.label;
-    $('eta').textContent=eta.text;
-    $('misc').innerHTML=
-      info.temps.map((t,k)=>`<span class="pill">🌡 T${k+1} ${t.toFixed(1)} °C</span>`).join('');
-    $('fets').innerHTML=
-      `<span class="pill ${info.fet&1?'on':'off'}">Carga ${info.fet&1?'ON':'OFF'}</span>`+
-      `<span class="pill ${info.fet&2?'on':'off'}">Descarga ${info.fet&2?'ON':'OFF'}</span>`;
-    const act=PROT.filter((_,b)=>(info.prot>>b)&1);
-    $('alerts').innerHTML=act.length
-      ? act.map(a=>`<span class="pill">⚠ ${a}</span>`).join('')
+function render() {
+  const chemistry = CHEMISTRIES[$('chem').value];
+
+  if (batteryInfo) {
+    const {voltage, current, soc} = batteryInfo;
+    const isCharging = current > IDLE_CURRENT;
+    const isDischarging = current < -IDLE_CURRENT;
+
+    // Anel do SOC: quanto maior o strokeDashoffset, menos do círculo aparece
+    const ring = document.querySelector('.ring');
+    ring.classList.toggle('charging', isCharging);
+    ring.classList.toggle('discharging', isDischarging);
+    $('soc').textContent = soc + '%';
+    const arc = $('arc');
+    arc.style.strokeDashoffset = RING_LENGTH * (1 - soc / 100);
+    arc.style.stroke = soc < 20 ? 'var(--bad)' : soc < 40 ? 'var(--warn)' : 'var(--ok)';
+
+    // Indicadores principais
+    $('volt').textContent = voltage.toFixed(2) + ' V';
+    const directionArrow = isCharging ? ' ↑' : isDischarging ? ' ↓' : '';
+    $('curr').textContent = current.toFixed(2) + ' A' + directionArrow;
+    $('pow-label').textContent = isCharging ? 'Potência de carga' : isDischarging ? 'Consumo instantâneo' : 'Potência em tempo real';
+    $('pow').textContent = Math.round(Math.abs(voltage * current)) + ' W';
+    $('cap').textContent = batteryInfo.remainingAh.toFixed(1) + ' / ' + batteryInfo.nominalAh.toFixed(1) + ' Ah';
+    $('cyc').textContent = batteryInfo.cycles;
+    const timeEstimate = estimateTime();
+    $('eta-label').textContent = timeEstimate.label;
+    $('eta').textContent = timeEstimate.text;
+
+    // Temperaturas e MOSFETs
+    $('misc').innerHTML =
+      batteryInfo.temperatures.map((temperature, i) => `<span class="pill">🌡 T${i + 1} ${temperature.toFixed(1)} °C</span>`).join('');
+    const chargeMosfetOn = batteryInfo.mosfetBits & CHARGE_MOSFET_BIT;
+    const dischargeMosfetOn = batteryInfo.mosfetBits & DISCHARGE_MOSFET_BIT;
+    $('fets').innerHTML =
+      `<span class="pill ${chargeMosfetOn ? 'on' : 'off'}">Carga ${chargeMosfetOn ? 'ON' : 'OFF'}</span>` +
+      `<span class="pill ${dischargeMosfetOn ? 'on' : 'off'}">Descarga ${dischargeMosfetOn ? 'ON' : 'OFF'}</span>`;
+
+    // Proteções: fica só com os nomes cujo bit está ligado
+    const activeProtections = PROTECTION_NAMES.filter((_, bit) => (batteryInfo.protectionBits >> bit) & 1);
+    $('alerts').innerHTML = activeProtections.length
+      ? activeProtections.map(name => `<span class="pill">⚠ ${name}</span>`).join('')
       : '<span class="ok-msg">✓ Nenhuma proteção ativa</span>';
   }
-  if(cells.length){
-    const box=$('cells');
-    if(box.children.length!==cells.length){
-      box.innerHTML=cells.map((_,k)=>
-        `<div class="cell-item"><div class="cell"><div class="n">C${k+1}</div>
+
+  if (cellVoltages.length) {
+    // Recria os elementos só quando o número de células muda
+    const cellsBox = $('cells');
+    if (cellsBox.children.length !== cellVoltages.length) {
+      cellsBox.innerHTML = cellVoltages.map((_, i) =>
+        `<div class="cell-item"><div class="cell"><div class="n">C${i + 1}</div>
          <div class="bar"><div class="fill"></div></div><b>--</b></div><span class="bal">⇄</span></div>`).join('');
       layoutCells();
     }
-    const mx=Math.max(...cells), mn=Math.min(...cells);
-    const avg=cells.reduce((a,b)=>a+b,0)/cells.length;
-    cells.forEach((v,k)=>{
-      const item=box.children[k];
-      const el=item.querySelector('.cell');
-      const p=Math.max(0,Math.min(1,(v-c.min)/(c.max-c.min)));
-      const col=v<c.lo?'var(--bad)':v>c.hi?'var(--warn)':'var(--ok)';
-      el.querySelector('.fill').style.cssText=`--level:${(p*100).toFixed(1)}%;background:${col}`;
-      el.querySelector('b').textContent=v.toFixed(3);
-      el.classList.toggle('max',v===mx&&mx!==mn);
-      el.classList.toggle('min',v===mn&&mx!==mn);
-      item.classList.toggle('balancing',!!(info&&((info.bal>>>k)&1)));
+
+    const highest = Math.max(...cellVoltages);
+    const lowest = Math.min(...cellVoltages);
+    const average = cellVoltages.reduce((sum, voltage) => sum + voltage, 0) / cellVoltages.length;
+
+    cellVoltages.forEach((voltage, i) => {
+      const cellItem = cellsBox.children[i];
+      const cell = cellItem.querySelector('.cell');
+      // Preenchimento da barra, de 0 (barMin) a 1 (barMax)
+      const level = Math.max(0, Math.min(1, (voltage - chemistry.barMin) / (chemistry.barMax - chemistry.barMin)));
+      const color = voltage < chemistry.lowAlert ? 'var(--bad)' : voltage > chemistry.highAlert ? 'var(--warn)' : 'var(--ok)';
+      cell.querySelector('.fill').style.cssText = `--level:${(level * 100).toFixed(1)}%;background:${color}`;
+      cell.querySelector('b').textContent = voltage.toFixed(3);
+      cell.classList.toggle('max', voltage === highest && highest !== lowest);
+      cell.classList.toggle('min', voltage === lowest && highest !== lowest);
+      cellItem.classList.toggle('balancing', !!(batteryInfo && ((batteryInfo.balanceBits >>> i) & 1)));
     });
-    const dmv=Math.round((mx-mn)*1000);
-    $('cmax').textContent=mx.toFixed(3)+' V (C'+(cells.indexOf(mx)+1)+')';
-    $('cmin').textContent=mn.toFixed(3)+' V (C'+(cells.indexOf(mn)+1)+')';
-    $('cavg').textContent=avg.toFixed(3)+' V';
-    const del=$('cdelta');
-    del.textContent=dmv+' mV';
-    del.style.color=dColor(dmv);
+
+    const deltaMv = Math.round((highest - lowest) * 1000);
+    $('cmax').textContent = highest.toFixed(3) + ' V (C' + (cellVoltages.indexOf(highest) + 1) + ')';
+    $('cmin').textContent = lowest.toFixed(3) + ' V (C' + (cellVoltages.indexOf(lowest) + 1) + ')';
+    $('cavg').textContent = average.toFixed(3) + ' V';
+    const deltaElement = $('cdelta');
+    deltaElement.textContent = deltaMv + ' mV';
+    deltaElement.style.color = deltaColor(deltaMv);
   }
+
   renderSession();
 }
 
-const dColor=mv=>mv<20?'var(--ok)':mv<50?'var(--warn)':'var(--bad)';
-const fmtWh=x=>x<1000?x.toFixed(1)+' Wh':(x/1000).toFixed(2)+' kWh';
-function fmtDur(h){
-  const m=Math.round(h*60);
-  if(!isFinite(m)||m<0) return '--';
-  if(m>=100*60) return '> 99 h';
-  if(m<1) return '< 1 min';
-  const hh=Math.floor(m/60), mm=m%60;
-  return hh?hh+' h '+String(mm).padStart(2,'0')+' min':mm+' min';
+const deltaColor = mv => mv < 20 ? 'var(--ok)' : mv < 50 ? 'var(--warn)' : 'var(--bad)';
+const formatEnergy = wh => wh < 1000 ? wh.toFixed(1) + ' Wh' : (wh / 1000).toFixed(2) + ' kWh';
+
+function formatDuration(hours) {
+  const totalMinutes = Math.round(hours * 60);
+  if (!isFinite(totalMinutes) || totalMinutes < 0) return '--';
+  if (totalMinutes >= 100 * 60) return '> 99 h';
+  if (totalMinutes < 1) return '< 1 min';
+  const wholeHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return wholeHours ? wholeHours + ' h ' + String(minutes).padStart(2, '0') + ' min' : minutes + ' min';
 }
-// Tempo até descarregar/carregar, a partir da capacidade (Ah) e da corrente média
-function estimate(){
-  const idle={label:'Tempo estimado', text:'--'};
-  if(Math.abs(info.i)<=0.05) return idle;
-  const avg=sess&&sess.iAvg!==null&&Math.sign(sess.iAvg)===Math.sign(info.i)?sess.iAvg:info.i;
-  if(avg<0) return info.rem>0?{label:'Tempo até descarregar', text:fmtDur(info.rem/-avg)}:idle;
-  return info.nom>info.rem?{label:'Tempo até carregar', text:fmtDur((info.nom-info.rem)/avg)}:idle;
+
+// Tempo até descarregar/carregar: capacidade (Ah) ÷ corrente média (A) = horas
+function estimateTime() {
+  const unknown = {label: 'Tempo estimado', text: '--'};
+  const {current, remainingAh, nominalAh} = batteryInfo;
+  if (Math.abs(current) <= IDLE_CURRENT) return unknown;
+
+  // A média só serve se tiver o mesmo sentido (carga/descarga) da corrente atual
+  const canUseAverage = session && session.averageCurrent !== null && Math.sign(session.averageCurrent) === Math.sign(current);
+  const averageCurrent = canUseAverage ? session.averageCurrent : current;
+
+  if (averageCurrent < 0) {
+    return remainingAh > 0 ? {label: 'Tempo até descarregar', text: formatDuration(remainingAh / -averageCurrent)} : unknown;
+  }
+  return nominalAh > remainingAh ? {label: 'Tempo até carregar', text: formatDuration((nominalAh - remainingAh) / averageCurrent)} : unknown;
 }
-function renderSession(){
-  if(!sess) return;
-  $('whin').textContent=fmtWh(sess.whIn);
-  $('whout').textContent=fmtWh(sess.whOut);
-  $('pkc').textContent=sess.pkC.toFixed(2)+' A';
-  $('pkd').textContent=sess.pkD.toFixed(2)+' A';
-  const pd=$('pkdelta');
-  pd.textContent=sess.pkDelta+' mV';
-  pd.style.color=dColor(sess.pkDelta);
-  $('pkt').textContent=sess.pkT===null?'--':sess.pkT.toFixed(1)+' °C';
-  $('sdur').textContent=fmtDur((Date.now()-sess.t0)/3600000);
+
+function renderSession() {
+  if (!session) return;
+  $('whin').textContent = formatEnergy(session.chargedWh);
+  $('whout').textContent = formatEnergy(session.consumedWh);
+  $('pkc').textContent = session.peakChargeCurrent.toFixed(2) + ' A';
+  $('pkd').textContent = session.peakDischargeCurrent.toFixed(2) + ' A';
+  const peakDeltaElement = $('pkdelta');
+  peakDeltaElement.textContent = session.peakCellDelta + ' mV';
+  peakDeltaElement.style.color = deltaColor(session.peakCellDelta);
+  $('pkt').textContent = session.peakTemperature === null ? '--' : session.peakTemperature.toFixed(1) + ' °C';
+  $('sdur').textContent = formatDuration((Date.now() - session.startedAt) / 3600000);
 }
 
 // Define quantas colunas a grade de células usa: o máximo que cabe na largura
 // disponível, redistribuído para que as linhas fiquem equilibradas
 // (ex.: 13 células viram 7 + 6, e não 8 + 5).
-function layoutCells(){
-  const box=$('cells'), n=box.children.length;
-  if(!n) return;
-  const MIN=88, GAP=8;
-  const fit=Math.max(1,Math.floor((box.clientWidth+GAP)/(MIN+GAP)));
-  box.style.setProperty('--cols',Math.ceil(n/Math.ceil(n/fit)));
+function layoutCells() {
+  const cellsBox = $('cells');
+  const cellCount = cellsBox.children.length;
+  if (!cellCount) return;
+  const MIN_CELL_WIDTH = 88, GAP = 8; // px
+  const maxColumns = Math.max(1, Math.floor((cellsBox.clientWidth + GAP) / (MIN_CELL_WIDTH + GAP)));
+  const rows = Math.ceil(cellCount / maxColumns);
+  cellsBox.style.setProperty('--cols', Math.ceil(cellCount / rows));
 }
 new ResizeObserver(layoutCells).observe($('cells'));
 
-function setState(mode,text){
-  $('demo-controls').hidden=mode!=='demo';
-  const header=document.querySelector('header');
-  header.classList.toggle('connected',mode==='on');
-  $('title').textContent=mode==='on'?(dev?.name||'BMS'):mode==='demo'?'Demonstração':'BMS';
-  $('dot').className='dot'+(mode==='on'?' on':mode==='demo'?' demo':'');
-  $('st').textContent=mode==='on'?'Conectado':text;
-  $('conn').textContent=mode==='on'?'Desconectar':'Conectar';
-  $('demo').textContent=mode==='demo'?'Parar demo':'Demo';
+// Atualiza cabeçalho e botões. mode: 'on' (conectado), 'off' (desconectado) ou
+// 'demo'. O statusText só é usado em 'off' e 'demo'; em 'on' é sempre "Conectado".
+function setConnectionState(mode, statusText) {
+  $('demo-controls').hidden = mode !== 'demo';
+  const header = document.querySelector('header');
+  header.classList.toggle('connected', mode === 'on');
+  $('title').textContent = mode === 'on' ? (device?.name || 'BMS') : mode === 'demo' ? 'Demonstração' : 'BMS';
+  $('dot').className = 'dot' + (mode === 'on' ? ' on' : mode === 'demo' ? ' demo' : '');
+  $('st').textContent = mode === 'on' ? 'Conectado' : statusText;
+  $('conn').textContent = mode === 'on' ? 'Desconectar' : 'Conectar';
+  $('demo').textContent = mode === 'demo' ? 'Parar demo' : 'Demo';
 }
-// Texto de status enquanto conectado: modelo do BMS (reg. 0x05) e aviso de checksum
-function updateConnText(){
-  if(!document.querySelector('header').classList.contains('connected')) return;
-  $('st').textContent='Conectado'+(hwName?' · '+hwName:'')+(badFrames>=3?' · erro de checksum':'');
+
+// Completa o "Conectado" com o modelo do BMS e, se for o caso, o aviso de checksum
+function updateStatusText() {
+  if (!document.querySelector('header').classList.contains('connected')) return;
+  $('st').textContent = 'Conectado' +
+    (hardwareName ? ' · ' + hardwareName : '') +
+    (badFrameCount >= BAD_FRAMES_TO_WARN ? ' · erro de checksum' : '');
 }
 
 // ---------- Bluetooth ----------
-async function send(data){
-  if(tx.properties.writeWithoutResponse) await tx.writeValueWithoutResponse(data);
-  else await tx.writeValue(data);
+// Escreve bytes na característica 0xFF02. Há dois tipos de escrita no BLE: com
+// e sem confirmação de recebimento. Usamos a sem confirmação quando o BMS aceita.
+async function sendToBms(bytes) {
+  if (writeCharacteristic.properties.writeWithoutResponse) await writeCharacteristic.writeValueWithoutResponse(bytes);
+  else await writeCharacteristic.writeValue(bytes);
 }
-async function poll(first){
-  if(busy||!tx) return;
-  busy=true;
-  try{
-    await send(frame(0x03)); await sleep(350); await send(frame(0x04));
+
+// Pede uma leitura ao BMS. Aqui só enviamos os pedidos: as respostas chegam
+// depois, por notificação, em onBytesReceived().
+async function requestReadings(isFirstRequest) {
+  if (isRequesting || !writeCharacteristic) return;
+  isRequesting = true;
+  try {
+    await sendToBms(buildReadRequest(REGISTER_BASIC_INFO));
+    await sleep(REQUEST_GAP_MS);
+    await sendToBms(buildReadRequest(REGISTER_CELL_VOLTAGES));
     // O modelo do hardware não muda: pede só na primeira leitura da conexão
-    if(first===true){ await sleep(350); await send(frame(0x05)); }
-  }catch(e){}
-  busy=false;
+    if (isFirstRequest === true) {
+      await sleep(REQUEST_GAP_MS);
+      await sendToBms(buildReadRequest(REGISTER_HARDWARE_NAME));
+    }
+  } catch (error) {
+    // Falha ignorada de propósito: a próxima leitura tenta de novo
+  }
+  isRequesting = false;
 }
-async function connect(){
-  if(!navigator.bluetooth){ alert('Abra no Chrome (Android ou PC). Este navegador não tem Web Bluetooth.'); return; }
+
+async function connect() {
+  if (!navigator.bluetooth) { alert('Abra no Chrome (Android ou PC). Este navegador não tem Web Bluetooth.'); return; }
   stopDemo();
-  try{
-    dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]});
-    dev.addEventListener('gattserverdisconnected',onDisconnect);
-    setState('off','Conectando…');
-    const svc=await (await dev.gatt.connect()).getPrimaryService(SVC);
-    const rx=await svc.getCharacteristic(RX);
-    tx=await svc.getCharacteristic(TX);
-    await rx.startNotifications();
-    rx.addEventListener('characteristicvaluechanged',onData);
-    hwName=''; badFrames=0; resetSession();
-    setState('on','Conectado · '+(dev.name||'BMS'));
-    poll(true); timer=setInterval(poll,2000);
-  }catch(e){ setState('off','Erro: '+e.message); }
+  try {
+    // 1. O navegador abre a janela de escolha, só com aparelhos que anunciam o
+    //    serviço 0xFF00. Por segurança, isso só funciona a partir de um clique.
+    device = await navigator.bluetooth.requestDevice({filters: [{services: [BMS_SERVICE_UUID]}]});
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    setConnectionState('off', 'Conectando…');
+
+    // 2. Conecta e localiza o serviço e as duas características.
+    //    GATT é o nome dessa estrutura de serviços e características do BLE.
+    const gattServer = await device.gatt.connect();
+    const service = await gattServer.getPrimaryService(BMS_SERVICE_UUID);
+    const notifyCharacteristic = await service.getCharacteristic(NOTIFY_CHARACTERISTIC_UUID);
+    writeCharacteristic = await service.getCharacteristic(WRITE_CHARACTERISTIC_UUID);
+
+    // 3. Ativa as notificações: a partir daqui, onBytesReceived() recebe as respostas
+    await notifyCharacteristic.startNotifications();
+    notifyCharacteristic.addEventListener('characteristicvaluechanged', onBytesReceived);
+
+    // 4. Faz a primeira leitura e repete a cada 2 segundos
+    hardwareName = '';
+    badFrameCount = 0;
+    resetSession();
+    setConnectionState('on');
+    requestReadings(true);
+    pollTimer = setInterval(requestReadings, POLL_INTERVAL_MS);
+  } catch (error) {
+    setConnectionState('off', 'Erro: ' + error.message);
+  }
 }
-function onDisconnect(){
-  clearInterval(timer); timer=null; tx=null; buf=[]; hwName=''; badFrames=0;
-  setState('off','Desconectado');
+
+// Chamada tanto quando o usuário desconecta quanto quando o sinal cai
+function onDisconnected() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+  writeCharacteristic = null;
+  receiveBuffer = [];
+  hardwareName = '';
+  badFrameCount = 0;
+  setConnectionState('off', 'Desconectado');
 }
-$('conn').onclick=()=>{ if(dev&&dev.gatt.connected) dev.gatt.disconnect(); else connect(); };
+
+$('conn').onclick = () => {
+  if (device && device.gatt.connected) device.gatt.disconnect();
+  else connect();
+};
 
 // ---------- Modo demo ----------
-function demoTick(){
-  const c=CHEM[$('chem').value];
-  const base=c.min+(c.max-c.min)*0.72;
-  cells=Array.from({length:13},(_,k)=>+(base+(Math.random()-.5)*0.03+(k===6?0.025:0)).toFixed(3));
-  const v=cells.reduce((a,b)=>a+b,0);
-  info={v, i:demoDirection*(4+Math.random()*3), rem:12.6, nom:17.5, cyc:42, bal:1<<6, prot:0,
-        soc:72, fet:3, n:13, temps:[26.8+Math.random(),27.5+Math.random()]};
-  trackInfo(); trackCells();
+// Preenche batteryInfo e cellVoltages com valores inventados, no lugar do BMS
+function demoTick() {
+  const chemistry = CHEMISTRIES[$('chem').value];
+  const baseVoltage = chemistry.barMin + (chemistry.barMax - chemistry.barMin) * 0.72;
+  // 13 células com pequenas variações; a célula 7 (índice 6) fica um pouco acima
+  cellVoltages = Array.from({length: 13}, (_, i) =>
+    +(baseVoltage + (Math.random() - .5) * 0.03 + (i === 6 ? 0.025 : 0)).toFixed(3));
+  batteryInfo = {
+    voltage: cellVoltages.reduce((sum, voltage) => sum + voltage, 0),
+    current: demoDirection * (4 + Math.random() * 3),
+    remainingAh: 12.6,
+    nominalAh: 17.5,
+    cycles: 42,
+    balanceBits: 1 << 6, // só a célula 7 balanceando
+    protectionBits: 0,
+    soc: 72,
+    mosfetBits: CHARGE_MOSFET_BIT | DISCHARGE_MOSFET_BIT,
+    cellCount: 13,
+    temperatures: [26.8 + Math.random(), 27.5 + Math.random()]
+  };
+  updateSessionFromInfo();
+  updateSessionFromCells();
   render();
 }
-function setDemoDirection(direction){
-  demoDirection=direction;
-  $('demo-charge').setAttribute('aria-pressed',String(direction>0));
-  $('demo-discharge').setAttribute('aria-pressed',String(direction<0));
-  if(demoTimer) demoTick();
+
+function setDemoDirection(direction) {
+  demoDirection = direction;
+  $('demo-charge').setAttribute('aria-pressed', String(direction > 0));
+  $('demo-discharge').setAttribute('aria-pressed', String(direction < 0));
+  if (demoTimer) demoTick();
 }
-$('demo-charge').onclick=()=>setDemoDirection(1);
-$('demo-discharge').onclick=()=>setDemoDirection(-1);
-function stopDemo(){ if(demoTimer){ clearInterval(demoTimer); demoTimer=null; setState('off','Desconectado'); } }
-$('demo').onclick=()=>{
-  if(demoTimer){ stopDemo(); return; }
-  if(dev&&dev.gatt.connected) return;
-  resetSession(); hwName=''; badFrames=0;
-  setState('demo','Modo demonstração'); demoTick(); demoTimer=setInterval(demoTick,1500);
+$('demo-charge').onclick = () => setDemoDirection(1);
+$('demo-discharge').onclick = () => setDemoDirection(-1);
+
+function stopDemo() {
+  if (!demoTimer) return;
+  clearInterval(demoTimer);
+  demoTimer = null;
+  setConnectionState('off', 'Desconectado');
+}
+
+$('demo').onclick = () => {
+  if (demoTimer) { stopDemo(); return; }
+  if (device && device.gatt.connected) return;
+  resetSession();
+  hardwareName = '';
+  badFrameCount = 0;
+  setConnectionState('demo', 'Modo demonstração');
+  demoTick();
+  demoTimer = setInterval(demoTick, 1500);
 };
-$('chem').onchange=render;
-$('sess-reset').onclick=()=>{ resetSession(); render(); };
-function showSocHelp(open){
-  $('soc-balloon').hidden=!open;
-  $('soc-help').setAttribute('aria-expanded',String(open));
+
+// ---------- Outros controles da página ----------
+$('chem').onchange = render;
+$('sess-reset').onclick = () => { resetSession(); render(); };
+
+// Balão que explica o que é SOC: abre no botão, fecha com clique fora ou Esc
+function showSocHelp(open) {
+  $('soc-balloon').hidden = !open;
+  $('soc-help').setAttribute('aria-expanded', String(open));
 }
-$('soc-help').addEventListener('click',()=>showSocHelp($('soc-balloon').hidden));
-document.addEventListener('click',e=>{
-  if(!e.target.closest('#soc-help, #soc-balloon')) showSocHelp(false);
+$('soc-help').addEventListener('click', () => showSocHelp($('soc-balloon').hidden));
+document.addEventListener('click', event => {
+  if (!event.target.closest('#soc-help, #soc-balloon')) showSocHelp(false);
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape') showSocHelp(false)});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') showSocHelp(false); });
 </script>
 </body>
 </html>

@@ -128,7 +128,7 @@ bmsinterface/
     └── static.yml              # Publica o repositório no GitHub Pages a cada push na main
 ```
 
-Dentro do `bms.html`, o `<script>` está organizado em seções comentadas: **Recepção e parser** (buffer de recepção, validação do checksum e interpretação dos quadros), **Sessão** (energia, picos e média da corrente), **Interface** (renderização), **Bluetooth** (conexão e polling) e **Modo demo** (dados simulados). Os limites de cada química ficam na constante `CHEM` e os nomes das proteções em `PROT`.
+Dentro do `bms.html`, o `<script>` está organizado em seções comentadas: **Recepção e parser** (buffer de recepção, validação do checksum e interpretação dos quadros), **Sessão** (energia, picos e média da corrente), **Interface** (renderização), **Bluetooth** (conexão e polling) e **Modo demo** (dados simulados). Os limites de cada química ficam na constante `CHEMISTRIES` e os nomes das proteções em `PROTECTION_NAMES`.
 
 ### Publicação
 

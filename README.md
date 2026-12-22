@@ -130,7 +130,7 @@ bmsinterface/
     └── static.yml              # Deploys the repository to GitHub Pages on every push to main
 ```
 
-Inside `bms.html` the `<script>` is organised in labelled sections: **Recepção e parser** (receive buffer, checksum validation and frame parser), **Sessão** (energy, peaks and current average), **Interface** (rendering), **Bluetooth** (connection and polling) and **Modo demo** (simulated data). Battery chemistry thresholds live in the `CHEM` constant and protection names in `PROT`.
+Inside `bms.html` the `<script>` is organised in labelled sections: **Recepção e parser** (receive buffer, checksum validation and frame parser), **Sessão** (energy, peaks and current average), **Interface** (rendering), **Bluetooth** (connection and polling) and **Modo demo** (simulated data). Battery chemistry thresholds live in the `CHEMISTRIES` constant and protection names in `PROTECTION_NAMES`.
 
 ### Deployment
 
